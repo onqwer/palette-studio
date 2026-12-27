@@ -214,6 +214,72 @@ function geometry(key) {
     return c;
   });
 }
+// Work from the unmodified tip every time. Alpha inside its bounds includes
+// intentional holes. Transparent padding from square PNG import is not grain.
+function fitTip(key, source, mode = 'mirror') {
+  const outline = geometry(key);
+  if (!outline || !source || mode === 'solid') return outline;
+  const w = source.width, h = source.height;
+  const rgba = source.getContext('2d').getImageData(0,0,w,h).data;
+  let left=w, right=-1, top=h, bottom=-1;
+  const xMin=new Int32Array(h).fill(w), xMax=new Int32Array(h).fill(-1);
+  const yMin=new Int32Array(w).fill(h), yMax=new Int32Array(w).fill(-1);
+  for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
+    if (!rgba[4*(y*w+x)+3]) continue;
+    xMin[y]=Math.min(xMin[y],x); xMax[y]=x;
+    yMin[x]=Math.min(yMin[x],y); yMax[x]=y;
+    left=Math.min(left,x); right=Math.max(right,x);
+    top=Math.min(top,y); bottom=Math.max(bottom,y);
+  }
+  if (right < left) return outline;
+  const sw=right-left+1, sh=bottom-top+1, side=Math.max(w,h), n=Math.min(1024,side);
+  const out=mk(n,n), ctx=out.getContext('2d');
+  if (mode === 'stretch') {
+    ctx.drawImage(source,left,top,sw,sh,0,0,n,n);
+  } else {
+    const img=ctx.createImageData(n,n);
+    const mirror=(v,len)=>{
+      const period=2*len, t=((v%period)+period)%period;
+      return t<len ? t : period-1-t;
+    };
+    // Only extend exterior corners. Clear areas enclosed by ink on either
+    // axis remain transparent, including the holes in a perforated tip.
+    function sample(x,y) {
+      const outsideRow = x<xMin[y] || x>xMax[y];
+      const outsideCol = y<yMin[x] || y>yMax[x];
+      if (outsideRow && outsideCol && xMax[y]>=0 && yMax[x]>=0) {
+        const rw=xMax[y]-xMin[y]+1, ch=yMax[x]-yMin[x]+1;
+        if (rw>=ch) x=xMin[y]+mirror(x-xMin[y],rw);
+        else y=yMin[x]+mirror(y-yMin[x],ch);
+      }
+      return rgba[4*(y*w+x)+3];
+    }
+    // Keep the source aligned with the middle of the stamp. Copy pixels
+    // without filtering when the native resolution fits.
+    for (let j=0;j<n;j++) {
+      const y=top+mirror(Math.floor((j+.5)*side/n-(side-h)/2)-top,sh);
+      for (let i=0;i<n;i++) {
+        const x=left+mirror(Math.floor((i+.5)*side/n-(side-w)/2)-left,sw);
+        const k=4*(j*n+i);
+        img.data[k]=img.data[k+1]=img.data[k+2]=255;
+        img.data[k+3]=sample(x,y);
+      }
+    }
+    ctx.putImageData(img,0,0);
+  }
+  ctx.globalCompositeOperation='destination-in';
+  ctx.drawImage(outline,0,0,n,n);
+  ctx.globalCompositeOperation='source-over';
+  return out;
+}
+function fitPicker(host,value,change) {
+  host.replaceChildren('내부 무늬');
+  const sel=document.createElement('select');
+  for (const [key,name] of [['mirror','크기 유지 · 반복'],['stretch','늘려 맞추기'],['solid','단색']]) sel.add(new Option(name,key));
+  sel.value=value || 'mirror';
+  sel.onchange=()=>change(sel.value);
+  host.append(sel);
+}
 function geometryPicker(host, current, onChange) {
   host.replaceChildren();
   host.className = 'tip-geometry';
@@ -231,5 +297,5 @@ function geometryPicker(host, current, onChange) {
 }
 const TIP_KINDS = ['round', 'chalk', 'charcoal', 'bristle', 'spatter', 'stipple', 'sponge', 'rake', 'leaf', 'grass', 'star'];
 const TEX_STYLES = ['paper', 'noise', 'canvas', 'dots'];
-return { geometry, geometryPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
+return { geometry, geometryPicker, fitTip, fitPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
 })();

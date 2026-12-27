@@ -161,7 +161,8 @@ const VecTool = {
       slop: { d: 0, x: pt.x, y: pt.y, t: now }, sAlt: tilt?.alt ?? null, az: tilt?.azF ?? null, v: .05, at: { x: pt.x, y: pt.y, tilt } };
     wctx.globalCompositeOperation = 'copy'; wctx.globalAlpha = 1; wctx.drawImage(L.canvas, 0, 0); wctx.globalCompositeOperation = 'source-over';
     if (o.tipGeometry || o.sharedTip || o.sharedTex) {
-      const tip = ProcGen.geometry(o.tipGeometry) || BrushShelf.canvas(o.sharedTip), grain = BrushShelf.canvas(o.sharedTex);
+      const src = BrushShelf.canvas(o.sharedTip);
+      const tip = ProcGen.fitTip(o.tipGeometry,src,o.tipFit) || src, grain = BrushShelf.canvas(o.sharedTex);
       if (tip || grain) {
         const tile = mk(64,64), x = tile.getContext('2d');
         if (tip) x.drawImage(tip,0,0,64,64);
@@ -263,6 +264,11 @@ const VecTool = {
     const geometry = document.createElement('div');
     box.append(geometry);
     ProcGen.geometryPicker(geometry,o.tipGeometry,key => { this.setOpt('tipGeometry',key); this.settings(); });
+    if (o.tipGeometry && o.sharedTip) {
+      const fit = document.createElement('label');
+      ProcGen.fitPicker(fit,o.tipFit,value => this.setOpt('tipFit',value));
+      box.append(fit);
+    }
     for (const [kind,label,key] of [['tip','모양','sharedTip'],['tex','질감','sharedTex']]) {
       const row = document.createElement('label'), sel = document.createElement('select');
       sel.add(new Option('브러시 기본',''));

@@ -2676,11 +2676,11 @@ async function resetBrush(b) {
   if (settings.brushMem) delete settings.brushMem[memKey(b)];
   if (settings.oilSet) delete settings.oilSet[b.id];
   const o = { ...brushOverrides[b.id] }; delete brushOverrides[overrideKey(b)];
-  if (brushOverrides[b.id]) { delete brushOverrides[b.id].tipGeometry; delete brushOverrides[b.id].tipName; delete brushOverrides[b.id].texName; }
+  if (brushOverrides[b.id]) { delete brushOverrides[b.id].tipFit; delete brushOverrides[b.id].tipGeometry; delete brushOverrides[b.id].tipName; delete brushOverrides[b.id].texName; }
   store.save('brushes', brushOverrides);
   applyBrushValues(b); tipCache.clear(); grainCache.clear();
-  if (b.custom) { delete b.tipGeometry; delete b.tipName; delete b.texName; applyAtelierLook(b); await saveCustomBrushSoon(b,true); }
-  else if ('tipGeometry' in o || 'tipName' in o || 'texName' in o) { delete b.tipGeometry; delete b.tipName; delete b.texName; if (b._file) applyAtelierLook(b); else { b._loaded = false; await AtelierLib.ensure(b); } }
+  if (b.custom) { delete b.tipFit; delete b.tipGeometry; delete b.tipName; delete b.texName; applyAtelierLook(b); await saveCustomBrushSoon(b,true); }
+  else if ('tipGeometry' in o || 'tipName' in o || 'texName' in o) { delete b.tipFit; delete b.tipGeometry; delete b.tipName; delete b.texName; if (b._file) applyAtelierLook(b); else { b._loaded = false; await AtelierLib.ensure(b); } }
   applyBrushDefaults(b); syncSliders(); syncLiveOptions(); saveSettings(); buildBrushList(); requestRender();
 }
 function applyBrushDefaults(b, id = toolKey()) {
@@ -2760,7 +2760,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.4';
+const APP_VERSION = '0.1.5';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 $('btnUndo').onclick = () => history.doUndo();
 $('btnRedo').onclick = () => history.doRedo();
@@ -2907,8 +2907,10 @@ const TEX_LABEL = { paper: '종이', noise: '노이즈', canvas: '캔버스 천'
 
 function applyAtelierLook(b, tipOnly = false) {
   const f = b._file; if (!f) return;
-  const outline = ProcGen.geometry(b.tipGeometry);
-  const tip = outline || (b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null);
+  const selected = (b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null);
+  const src = b.tipName === undefined ? (b.tipCalc ? null : f.shape || b._nativeTip) : selected;
+  const outline = ProcGen.fitTip(b.tipGeometry,src,b.tipFit);
+  const tip = outline || selected;
   if (!outline && b.tipName === undefined) Object.assign(b, { shape: f.shape, tipRawMask: f.tipRawMask, tipW: f.tipW, tipH: f.tipH });
   else if (!tip) Object.assign(b, { shape: null, tipRawMask: null, tipW: undefined, tipH: undefined });
   else {
@@ -2969,7 +2971,8 @@ const BrushShelf = (() => {
     const o = brushOverrides[b.id] || {};
     if (!b._file) b._file = {shape:b.origShape || b.shape,grainTex:b.origGrain || b.grainTex,tipRawMask:b.tipRawMask,tipW:b.tipW,tipH:b.tipH};
     if (!b.custom) {
-      if (!("tipGeometry" in o) && !("tipName" in o) && !("texName" in o)) return;
+      if (!("tipFit" in o) && !("tipGeometry" in o) && !("tipName" in o) && !("texName" in o)) return;
+      if ('tipFit' in o) b.tipFit = o.tipFit;
       if ('tipGeometry' in o) b.tipGeometry = o.tipGeometry;
       if ('tipName' in o) b.tipName = o.tipName;
       if ('texName' in o) b.texName = o.texName;
@@ -3042,7 +3045,14 @@ const BrushShelf = (() => {
     }
     return tip ? baseTip(b) : null;
   }
-  return {load,canvas,save,options,restore,live,source,importItems,exportItems:()=>[...items.values()]};
+  async function nativeTip(b) {
+    if (b._nativeTip || !(b.oil || b.wc || b.rib) || (b.wc && !WC_SPECS[b.wc].stamp)) return;
+    try {
+      b._nativeTip = await source({...b,shape:null,tipName:undefined},'tip');
+      if (b.tipGeometry && b._file) applyAtelierLook(b,true);
+    } catch { toast('원본 붓끝을 불러오지 못해 단색으로 표시합니다'); }
+  }
+  return {load,canvas,save,options,restore,live,source,nativeTip,importItems,exportItems:()=>[...items.values()]};
 })();
 
 function buildShapePicker(b) {
@@ -3066,14 +3076,23 @@ function buildShapePicker(b) {
     if (b.custom) await saveCustomBrushSoon(b,true);
     else {
       const o = brushOverrides[b.id] ||= {};
-      for (const k of ['tipGeometry','tipName','texName']) if (b[k] === undefined) delete o[k]; else o[k] = b[k];
+      for (const k of ['tipFit','tipGeometry','tipName','texName']) if (b[k] === undefined) delete o[k]; else o[k] = b[k];
       store.save('brushes', brushOverrides);
     }
     buildBrushList();
   };
+  const fit = $('bsTipFit');
+  fit.hidden = !b.tipGeometry;
+  if (!fit.hidden) ProcGen.fitPicker(fit,b.tipFit,async value => {
+    b.tipFit = value;
+    applyAtelierLook(b,true);
+    await persist();
+    requestRender();
+  });
   ProcGen.geometryPicker($('bsGeometry'), b.tipGeometry, async key => {
     if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
     if (!b._file) BrushShelf.restore(b);
+    if (key && !b._nativeTip && (b.oil || b.wc || b.rib)) await BrushShelf.nativeTip(b);
     if (key) b.tipGeometry = key;
     else delete b.tipGeometry;
     applyAtelierLook(b,true);
@@ -4554,6 +4573,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', reMeasure);
   try { await BrushShelf.load(); } catch { toast('공용 모양과 질감을 열지 못했어요'); }
   for (const b of BRUSHES) BrushShelf.restore(b);
   try { await loadCustomBrushes(); } catch (err) { console.error(err); }
+  await Promise.all(BRUSHES.filter(b=>b.tipGeometry).map(BrushShelf.nativeTip));
   finishBrushReset();
   if (typeof AtelierLib !== 'undefined') AtelierLib.init().then(() => { Swatch.restore().catch(err => console.error('다색 견본', err)); if (settings.fingerDraw) altReady(altTool(settings.fingerTool)); altReady(altTool(settings.fingerHold)); }).catch(err => console.error('기본 브러시', err));
   if (settings.sensReset) { delete settings.sensReset; saveSettings(); setTimeout(() => toast('필압 감도를 아이패드 기준으로 바꿨어요 (설정에서 되돌릴 수 있어요)'), 1200); }

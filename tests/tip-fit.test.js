@@ -1,0 +1,34 @@
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const src = fs.readFileSync(require.resolve('../procgen.js'),'utf8');
+const code = src.slice(src.indexOf('function fitTip('),src.indexOf('function fitPicker('));
+function canvas(width,height) {
+  const data = new Uint8ClampedArray(width*height*4);
+  const ctx = {
+    getImageData: () => ({data}),
+    createImageData: () => ({data}),
+    putImageData() {},
+    drawImage() {}
+  };
+  return {width,height,data,getContext:()=>ctx};
+}
+const square = {};
+const fit = new Function('geometry','mk',code+';return fitTip;')(key=>key==='square'?square:null,canvas);
+const alpha = c => Array.from(c.data.filter((v,i)=>i%4===3));
+test('Mirror preserves every original sample including holes and repeats the edges',()=>{
+  const c=canvas(6,2), rows=[10,100,0,30,250,20,20,250,30,0,100,10];
+  rows.forEach((a,i)=>c.data[4*i+3]=a);
+  const out=alpha(fit('square',c));
+  assert.deepEqual(out.slice(12,24),rows);
+  assert.deepEqual(out.slice(6,12),rows.slice(0,6));
+  assert.deepEqual(out.slice(24,30),rows.slice(6));
+  assert.deepEqual(alpha(c),rows);
+  assert.equal(fit('square',c,'solid'),square);
+  assert.equal(fit('',c),null);
+});
+test('Transparent import padding is excluded from the repeat',()=>{
+  const c=canvas(6,6);
+  for(let i=12;i<24;i++) c.data[i*4+3]=123;
+  assert.ok(alpha(fit('square',c)).every(a=>a===123));
+});

@@ -80,7 +80,7 @@ const AtelierLib = (() => {
 
     const b = { ...meta, name: meta.name.replace(/^스튜디오 /, ''), atelier: true, _loaded: false };
     applyBrushValues(keepOrig(b));
-    const o = brushOverrides[b.id] || {}; if ('tipGeometry' in o) b.tipGeometry = o.tipGeometry; if ('tipName' in o) b.tipName = o.tipName; if ('texName' in o) b.texName = o.texName;
+    const o = brushOverrides[b.id] || {}; if ('tipFit' in o) b.tipFit = o.tipFit; if ('tipGeometry' in o) b.tipGeometry = o.tipGeometry; if ('tipName' in o) b.tipName = o.tipName; if ('texName' in o) b.texName = o.texName;
     if (meta.thumb) thumbs.set(b.id, URL.createObjectURL(meta.thumb));
     delete b.thumb;
     BRUSHES.push(b);
@@ -222,7 +222,7 @@ const AtelierLib = (() => {
         b._file = { shape: full.shape || null, grainTex: full.grainTex || null, tipRawMask: full.tipRawMask || null, tipW: b._tipWH[0], tipH: b._tipWH[1] };
         applyAtelierLook(b);
       }
-      if (!rec && b.rib) BrushShelf.restore(b);
+      if (!rec && b.rib) { BrushShelf.restore(b); if (b.tipGeometry) await BrushShelf.nativeTip(b); }
       b._loaded = true; b._loading = null;
       loaded.push(b);
 
