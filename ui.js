@@ -418,7 +418,7 @@
 
 
   syncRail();
-  const wait = () => { if (doc) { drawThumbs(); if (typeof fitView === 'function') fitView(); } else setTimeout(wait, 100); };
+  const wait = () => { if (doc) { drawThumbs(); } else setTimeout(wait, 100); };
   wait();
 })();
 

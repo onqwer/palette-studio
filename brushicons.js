@@ -59,9 +59,10 @@ var BrushIcons = (() => {
 }
 .bi-sel-btn.bi-open .bi-arrow { transform: rotate(180deg); }
 .bi-grid[hidden] { display:none }
-.bi-library { grid-column:1/-1; display:grid; grid-template-columns:inherit; gap:4px }
-.bi-library input { grid-column:1/-1; width:100%; min-width:0; box-sizing:border-box; padding:8px; font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px }
-.bi-library .bi-item { flex-direction:row; align-items:center; justify-content:flex-start; min-height:54px; grid-column:1/-1; text-align:left; overflow-wrap:anywhere; font-size:13px }
+.bi-library { grid-column:1/-1; display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:4px; min-width:0 }
+.bi-library input { position:sticky; top:0; z-index:1; grid-column:1/-1; width:100%; min-width:0; box-sizing:border-box; padding:8px; font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px }
+.bi-library .bi-item { width:100%; padding:4px 2px; min-height:80px }
+.bi-library .bi-item-label { max-width:100%; overflow-wrap:anywhere; word-break:normal }
 .bi-library .bi-item[hidden] { display:none }
 .bi-grid {
   display: grid;
@@ -281,7 +282,7 @@ var BrushIcons = (() => {
       }
       if (!url) continue;
       const item = _makeItem('lib:' + brushName(src), brushName(src), () => url);
-      item.lastChild.className = '';
+      item.title = brushName(src);
       item.hidden = !brushName(src).toLowerCase().includes(search.value.trim().toLowerCase());
       item.onclick = async e => {
         e.stopPropagation();

@@ -176,7 +176,7 @@ function setupDoc(w, h, name) {
   allocBuffers();
   doc.layers.push(newLayer());
   history.clear();
-  fitView();
+  initialView();
   refreshAll();
 }
 function allocBuffers() {
@@ -2129,9 +2129,13 @@ function opaqueClipBase(ctx, width, height) {
   }
 }
 
+function initialView() { centerView(1 / DPR); }
 function fitView(w = doc.w, h = doc.h) {
   const top = 44, left = 120, right = 150, pad = 24, aw = VW - left - right - pad * 2, ah = VH - top - pad * 2;
-  const s = Math.min(aw / w, ah / h);
+  centerView(Math.min(aw / w, ah / h));
+}
+function centerView(s) {
+  const top = 44, left = 120, right = 150;
   viewM = new DOMMatrix().translate(left + (VW - left - right) / 2, top + (VH - top) / 2).scale(s).translate(-doc.w / 2, -doc.h / 2);
   if (flipped) viewM = viewM.translate(doc.w, 0).scale(-1, 1);
   requestRender();
@@ -2768,7 +2772,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.11';
+const APP_VERSION = '0.1.12';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -4328,7 +4332,7 @@ function swapRecord(rec, asNew, staged) {
 
   for (const g in doc.groups || {}) if (doc.groups[g].motion) { delete doc.groups[g].motion; const F = doc.layers.filter(l => l.gid === g), k = F.includes(doc.layers[doc.active]) ? doc.layers[doc.active] : F[0]; for (const l of F) l.visible = l === k; }
   dirty = false;
-  history.clear(); fitView(); refreshAll();
+  history.clear(); initialView(); refreshAll();
   store.save('lastDoc', doc.id);
 }
 async function openDoc(id, say) {
