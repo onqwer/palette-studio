@@ -80,7 +80,7 @@ const AtelierLib = (() => {
 
     const b = { ...meta, name: meta.name.replace(/^스튜디오 /, ''), atelier: true, _loaded: false };
     applyBrushValues(keepOrig(b));
-    const o = brushOverrides[b.id] || {}; if ('tipName' in o) b.tipName = o.tipName; if ('texName' in o) b.texName = o.texName;
+    const o = brushOverrides[b.id] || {}; if ('tipGeometry' in o) b.tipGeometry = o.tipGeometry; if ('tipName' in o) b.tipName = o.tipName; if ('texName' in o) b.texName = o.texName;
     if (meta.thumb) thumbs.set(b.id, URL.createObjectURL(meta.thumb));
     delete b.thumb;
     BRUSHES.push(b);

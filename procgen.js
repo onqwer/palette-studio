@@ -196,7 +196,40 @@ function buildPresets(base) {
   });
 }
 
+const outlines = {
+  circle: ['원','M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22Z'],
+  oval: ['타원','M12 6a11 6 0 1 0 0 12a11 6 0 1 0 0-12Z'],
+  square: ['사각형','M1 1H23V23H1Z'],
+  triangle: ['삼각형','M12 1L23 22H1Z'],
+  diamond: ['마름모','M12 1L23 12L12 23L1 12Z'],
+  hexagon: ['육각형','M1 12L6.5 2.47H17.5L23 12L17.5 21.53H6.5Z']
+};
+function geometry(key) {
+  if (!Object.hasOwn(outlines,key)) return null;
+  return cached('geometry|' + key, () => {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const x = c.getContext('2d');
+    x.scale(256/22,256/22); x.translate(-1,-1); x.fillStyle = '#fff';
+    x.fill(new Path2D(outlines[key][1]));
+    return c;
+  });
+}
+function geometryPicker(host, current, onChange) {
+  host.replaceChildren();
+  host.className = 'tip-geometry';
+  host.setAttribute('role','group'); host.setAttribute('aria-label','브러시 끝 도형');
+  for (const [key,[name,path]] of [['',['기존 모양','']],...Object.entries(outlines)]) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.title = name; button.dataset.geometry = key;
+    button.setAttribute('aria-label',name);
+    button.setAttribute('aria-pressed',String((current || '') === key));
+    if (path) button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="' + path + '"/></svg>';
+    else button.textContent = '기존';
+    button.onclick = () => onChange(key);
+    host.append(button);
+  }
+}
 const TIP_KINDS = ['round', 'chalk', 'charcoal', 'bristle', 'spatter', 'stipple', 'sponge', 'rake', 'leaf', 'grass', 'star'];
 const TEX_STYLES = ['paper', 'noise', 'canvas', 'dots'];
-return { tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
+return { geometry, geometryPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
 })();

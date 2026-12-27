@@ -312,7 +312,7 @@ function tipFor(tip, size) {
   return t;
 }
 
-const usesCalcTip = b => !!(b && b.tipCalc && !b.tipName);
+const usesCalcTip = b => !!(b && b.tipCalc && !b.tipName && !b.tipGeometry);
 
 function calcTipCanvas(tip, size, k) {
   const S = size <= 32 ? 64 : size <= 96 ? 128 : 256, q = Math.round(Math.log(Math.abs(k)) * 50), key = S + '|' + q, m = tip._calc || (tip._calc = new Map());
@@ -2676,11 +2676,11 @@ async function resetBrush(b) {
   if (settings.brushMem) delete settings.brushMem[memKey(b)];
   if (settings.oilSet) delete settings.oilSet[b.id];
   const o = { ...brushOverrides[b.id] }; delete brushOverrides[overrideKey(b)];
-  if (brushOverrides[b.id]) { delete brushOverrides[b.id].tipName; delete brushOverrides[b.id].texName; }
+  if (brushOverrides[b.id]) { delete brushOverrides[b.id].tipGeometry; delete brushOverrides[b.id].tipName; delete brushOverrides[b.id].texName; }
   store.save('brushes', brushOverrides);
   applyBrushValues(b); tipCache.clear(); grainCache.clear();
-  if (b.custom) { delete b.tipName; delete b.texName; applyAtelierLook(b); await saveCustomBrushSoon(b,true); }
-  else if ('tipName' in o || 'texName' in o) { delete b.tipName; delete b.texName; if (b._file) applyAtelierLook(b); else { b._loaded = false; await AtelierLib.ensure(b); } }
+  if (b.custom) { delete b.tipGeometry; delete b.tipName; delete b.texName; applyAtelierLook(b); await saveCustomBrushSoon(b,true); }
+  else if ('tipGeometry' in o || 'tipName' in o || 'texName' in o) { delete b.tipGeometry; delete b.tipName; delete b.texName; if (b._file) applyAtelierLook(b); else { b._loaded = false; await AtelierLib.ensure(b); } }
   applyBrushDefaults(b); syncSliders(); syncLiveOptions(); saveSettings(); buildBrushList(); requestRender();
 }
 function applyBrushDefaults(b, id = toolKey()) {
@@ -2760,7 +2760,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.3';
+const APP_VERSION = '0.1.4';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 $('btnUndo').onclick = () => history.doUndo();
 $('btnRedo').onclick = () => history.doRedo();
@@ -2905,16 +2905,18 @@ function buildAtelierList(cur) {
 const TIP_LABEL = { round: '둥근 끝', chalk: '분필', charcoal: '목탄', bristle: '붓털', spatter: '스패터', stipple: '점묘', sponge: '스펀지', rake: '갈퀴', leaf: '잎', grass: '풀', star: '반짝이' };
 const TEX_LABEL = { paper: '종이', noise: '노이즈', canvas: '캔버스 천', dots: '점 (하프톤)' };
 
-function applyAtelierLook(b) {
+function applyAtelierLook(b, tipOnly = false) {
   const f = b._file; if (!f) return;
-  const tip = b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null;
-  if (b.tipName === undefined) Object.assign(b, { shape: f.shape, tipRawMask: f.tipRawMask, tipW: f.tipW, tipH: f.tipH });
+  const outline = ProcGen.geometry(b.tipGeometry);
+  const tip = outline || (b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null);
+  if (!outline && b.tipName === undefined) Object.assign(b, { shape: f.shape, tipRawMask: f.tipRawMask, tipW: f.tipW, tipH: f.tipH });
   else if (!tip) Object.assign(b, { shape: null, tipRawMask: null, tipW: undefined, tipH: undefined });
   else {
     const w = tip.width, h = tip.height, d = tip.getContext('2d').getImageData(0, 0, w, h).data, a = new Uint8Array(w * h);
     for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3];
     Object.assign(b, { shape: tip, tipRawMask: { w, h, a }, tipW: w, tipH: h });
   }
+  if (tipOnly) return;
   b.grainTex = b.texName === undefined ? f.grainTex : b.texName?.startsWith('saved:') ? BrushShelf.canvas(b.texName) : b.texName === 'png' ? b.pngTex && BrushIO.maskRecordToCanvas(b.pngTex) : b.texName ? ProcGen.pattern(b.texName, 5) : null;
 }
 const BrushShelf = (() => {
@@ -2967,15 +2969,16 @@ const BrushShelf = (() => {
     const o = brushOverrides[b.id] || {};
     if (!b._file) b._file = {shape:b.origShape || b.shape,grainTex:b.origGrain || b.grainTex,tipRawMask:b.tipRawMask,tipW:b.tipW,tipH:b.tipH};
     if (!b.custom) {
-      if (!("tipName" in o) && !("texName" in o)) return;
+      if (!("tipGeometry" in o) && !("tipName" in o) && !("texName" in o)) return;
+      if ('tipGeometry' in o) b.tipGeometry = o.tipGeometry;
       if ('tipName' in o) b.tipName = o.tipName;
       if ('texName' in o) b.texName = o.texName;
     }
-    if (b.tipName !== undefined || b.texName !== undefined) applyAtelierLook(b);
+    if (b.tipGeometry || b.tipName !== undefined || b.texName !== undefined) applyAtelierLook(b);
   }
   const liveCache = new WeakMap();
   function live(b) {
-    const src = b.tipName ? b.shape || ProcGen.tip('round',7) : null;
+    const src = b.tipGeometry || b.tipName ? b.shape || ProcGen.tip('round',7) : null;
     const grain = b.texName ? b.grainTex : null;
     const depth = b.grainDepth ?? 0.7, scale = b.grainScale || 1;
     const prev = liveCache.get(b);
@@ -3063,11 +3066,20 @@ function buildShapePicker(b) {
     if (b.custom) await saveCustomBrushSoon(b,true);
     else {
       const o = brushOverrides[b.id] ||= {};
-      for (const k of ['tipName','texName']) if (b[k] === undefined) delete o[k]; else o[k] = b[k];
+      for (const k of ['tipGeometry','tipName','texName']) if (b[k] === undefined) delete o[k]; else o[k] = b[k];
       store.save('brushes', brushOverrides);
     }
     buildBrushList();
   };
+  ProcGen.geometryPicker($('bsGeometry'), b.tipGeometry, async key => {
+    if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
+    if (!b._file) BrushShelf.restore(b);
+    if (key) b.tipGeometry = key;
+    else delete b.tipGeometry;
+    applyAtelierLook(b,true);
+    await persist();
+    requestRender();
+  });
   const pickPng = kind => new Promise(resolve => {
     const input = $('filePng'); input.value = '';
     input.oncancel = () => resolve(null);
@@ -3088,6 +3100,7 @@ function buildShapePicker(b) {
       if (!v) return buildBrushList();
       if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
       if (!b._file) BrushShelf.restore(b);
+      if (kind === 'tip') delete b.tipGeometry;
       b[key] = v === 'orig' ? undefined : v === 'none' ? '' : v;
       applyAtelierLook(b);
       if (kind === 'tex' && b.texName && b.grainDepth == null) setBrushValue(b,'grainDepth',0.7);
@@ -3127,7 +3140,7 @@ function saveCustomBrushSoon(b, immediate = false) {
 async function loadCustomBrushes() {
   const recs = (await idbS('brushes', 'readonly', st => st.getAll())) || [];
   recs.sort((a, b) => (a.added || 0) - (b.added || 0));
-  for (const r of recs) { try { const b = await BrushIO.fromRecord(r); if (b.atelier) { b._loaded = true; BrushIO.keepFile(b); applyAtelierLook(b); } else if (b.tipName !== undefined || b.texName !== undefined) BrushShelf.restore(b); BRUSHES.push(applyBrushValues(keepOrig(b))); } catch (e) { console.warn('브러시 불러오기 실패', e); } }
+  for (const r of recs) { try { const b = await BrushIO.fromRecord(r); if (b.atelier) { b._loaded = true; BrushIO.keepFile(b); applyAtelierLook(b); } else if (b.tipGeometry || b.tipName !== undefined || b.texName !== undefined) BrushShelf.restore(b); BRUSHES.push(applyBrushValues(keepOrig(b))); } catch (e) { console.warn('브러시 불러오기 실패', e); } }
 }
 $('brImport').onclick = () => $('fileBrush').click();
 $('fileBrush').onchange = e => { const files = [...e.target.files]; e.target.value = ''; return importBrushFiles(files); };

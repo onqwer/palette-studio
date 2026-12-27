@@ -160,8 +160,8 @@ const VecTool = {
       bbox: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, dirty: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, lx: pt.x, ly: pt.y, sx: pt.x, sy: pt.y, sp: p0, raw: [pt], pSum: p, pN: 1, shape: null, stillT: null, anchor: null, startTime: performance.now(), dist: 0, dabs: [],
       slop: { d: 0, x: pt.x, y: pt.y, t: now }, sAlt: tilt?.alt ?? null, az: tilt?.azF ?? null, v: .05, at: { x: pt.x, y: pt.y, tilt } };
     wctx.globalCompositeOperation = 'copy'; wctx.globalAlpha = 1; wctx.drawImage(L.canvas, 0, 0); wctx.globalCompositeOperation = 'source-over';
-    if (o.sharedTip || o.sharedTex) {
-      const tip = BrushShelf.canvas(o.sharedTip), grain = BrushShelf.canvas(o.sharedTex);
+    if (o.tipGeometry || o.sharedTip || o.sharedTex) {
+      const tip = ProcGen.geometry(o.tipGeometry) || BrushShelf.canvas(o.sharedTip), grain = BrushShelf.canvas(o.sharedTex);
       if (tip || grain) {
         const tile = mk(64,64), x = tile.getContext('2d');
         if (tip) x.drawImage(tip,0,0,64,64);
@@ -260,12 +260,15 @@ const VecTool = {
     const box = $('vecSet'), o = this.opts(); box.innerHTML = ''; const upd = () => { syncSliders(); };
     const sl = (t, k, a, b, get, set, un = '%', st = 1) => { const l = document.createElement('label'), i = document.createElement('input'); l.append(t + ' ', i); Object.assign(i, { type: 'range', min: a, max: b, step: st }); box.appendChild(l); i.value = get(o[k]); rangeValue(i, v => Math.round(v) + un); i.oninput = () => { this.setOpt(k, set(+i.value)); upd(); }; };
     const ck = (t, k) => { const l = document.createElement('label'), i = document.createElement('input'); l.className = 'chk'; i.type = 'checkbox'; i.checked = !!o[k]; l.append(i, t); box.appendChild(l); i.onchange = () => { this.setOpt(k, i.checked ? (k === 'tilt' ? 4 : ['ratio', 'jitter'].includes(k) ? VecBrush.SPECS[brushById(T().brushId).vec][k] || { ratio: .5, jitter: .8 }[k] : 1) : 0); this.settings(); upd(); }; }, pc = v => Math.round(v * 100), un = v => v / 100;
+    const geometry = document.createElement('div');
+    box.append(geometry);
+    ProcGen.geometryPicker(geometry,o.tipGeometry,key => { this.setOpt('tipGeometry',key); this.settings(); });
     for (const [kind,label,key] of [['tip','모양','sharedTip'],['tex','질감','sharedTex']]) {
       const row = document.createElement('label'), sel = document.createElement('select');
       sel.add(new Option('브러시 기본',''));
       BrushShelf.options(sel,kind);
       sel.value = o[key] || '';
-      sel.onchange = () => this.setOpt(key,sel.value);
+      sel.onchange = () => { this.setOpt(key,sel.value); if (kind === 'tip') { this.setOpt('tipGeometry',''); this.settings(); } };
       row.append(label,sel); box.append(row);
     }
     sl('원형율', 'round', 5, 100, pc, un); sl('각도', 'angle', 0, 180, v => v, v => v, '°');
