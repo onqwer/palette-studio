@@ -227,19 +227,31 @@ const BrushDial = (() => {
       sizeSlider.addEventListener('pointercancel', _sliderEnd, { passive: true });
     }
 
-    document.addEventListener('pointermove', e => {
+    // Use the same stamp and crosshair before and during a stroke.
+    const canvas = $('view');
+    function leavePreview() {
+      if (!_ptr.center) { _ptr.active = false; hide(); }
+    }
+    function track(e) {
       if (_ptr.center) return;
-      const vl = typeof VL !== 'undefined' ? VL : 0;
-      const vt = typeof VT !== 'undefined' ? VT : 0;
-      const vw = typeof VW !== 'undefined' ? VW : innerWidth;
-      const vh = typeof VH !== 'undefined' ? VH : innerHeight;
-      const inCanvas = e.clientX >= vl && e.clientX <= vl + vw &&
-                       e.clientY >= vt && e.clientY <= vt + vh;
-      if (!inCanvas) { _ptr.active = false; hide(); return; }
+      if (e.target !== canvas && !stroke) return leavePreview();
+      const x = e.clientX - VL, y = e.clientY - VT;
+      if (x < 0 || y < 0 || x > VW || y > VH) return leavePreview();
       _ptr.x = e.clientX; _ptr.y = e.clientY;
       _ptr.active = true;
-      if (typeof settings !== 'undefined' && mode() && typeof requestRender === 'function') requestRender();
+      if (!mode()) return hide();
+      if (e.pointerType === 'pen' && !stroke && !e.buttons && doc) {
+        _overlayDraw(null, viewScale(viewM));
+      } else requestRender();
+    }
+    canvas.addEventListener('pointerenter', e => {
+      if (e.pointerType === 'pen' && !e.buttons) track(e);
     }, { passive: true });
+    document.addEventListener('pointermove', track, { passive: true, capture: true });
+    for (const name of ['pointerleave', 'pointercancel'])
+      canvas.addEventListener(name, leavePreview, { passive: true });
+    window.addEventListener('blur', leavePreview);
+    document.addEventListener('visibilitychange', leavePreview);
 
     document.addEventListener('pointerup', () => {
       if (!_ptr.center) { _ptr.active = false; hide(); }
