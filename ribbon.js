@@ -296,7 +296,7 @@ void main() {
   function prepare(kind) {
     const k = paperOf(kind); if (!k || bits[k]) return Promise.resolve(); loading ||= {};
     return loading[k] ||= (async () => {
-      try { const r = await fetch(FILES[k]); if (!r.ok) throw new Error(`종이 질감을 읽지 못했어요 (${r.status})`); bits[k] = await createImageBitmap(await r.blob(), { premultiplyAlpha: k === 'pencil' ? 'premultiply' : 'none', colorSpaceConversion: 'none' }); } finally { delete loading[k]; }
+      try { const r = await BrushPack.read(FILES[k]); if (!r.ok) throw new Error(`종이 질감을 읽지 못했어요 (${r.status})`); bits[k] = await createImageBitmap(await r.blob(), { premultiplyAlpha: k === 'pencil' ? 'premultiply' : 'none', colorSpaceConversion: 'none' }); } finally { delete loading[k]; }
     })();
   }
   function resources(kind,material) {
@@ -311,7 +311,8 @@ void main() {
     if (!tips[kind]) { const t = tips[kind] = image(TIP, TIP, gl.RGBA16F, 10, gl.CLAMP_TO_EDGE, false); for (let l = 0, d = TIP; d; l++, d >>= 1) gl.texSubImage2D(gl.TEXTURE_2D, l, 0, 0, d, d, gl.RGBA, gl.FLOAT, tipLevel(kind, d, src)); t.source = src; gl.bindTexture(gl.TEXTURE_2D, t); }
     const k = paperOf(kind);
     if (k && !paper[k]) {
-      if (k === 'pencil') { const t = image(bits[k].width, bits[k].height, gl.RGBA8, 1, gl.REPEAT, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); paper[k] = t; }
+      if (k === 'pencil' && BrushPack.active) { const a = image(bits[k].width, bits[k].height, gl.RGBA8); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); const f = fbo(a), t = image(512, 512, gl.RGBA8, 1, gl.REPEAT, false); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 0, 512, 512); gl.deleteFramebuffer(f); gl.deleteTexture(a); paper[k] = t; }
+      else if (k === 'pencil') { const t = image(bits[k].width, bits[k].height, gl.RGBA8, 1, gl.REPEAT, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); paper[k] = t; }
       else { paper[k] = image(512, 512, gl.RGBA8, 1, gl.REPEAT, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); }
     }
     if (isMarker(kind) && !lut) { lut = image(17, 17, gl.RGBA16F, 1, gl.CLAMP_TO_EDGE, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 17, 17, gl.RGBA, gl.FLOAT, pigmentTable()); }

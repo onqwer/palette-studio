@@ -346,7 +346,7 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   const loading = new Map();
   function asset(url, done) {
     if (typeof Image === 'undefined') return Promise.resolve();
-    if (!loading.has(url)) loading.set(url, new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => { loading.delete(url); rej(new Error('수채 붓 그림을 읽지 못했어요: ' + url)); }; im.src = url; }));
+    if (!loading.has(url)) loading.set(url, new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => { loading.delete(url); rej(new Error('수채 붓 그림을 읽지 못했어요: ' + url)); }; BrushPack.image(im, url); }));
     return loading.get(url).then(done);
   }
 

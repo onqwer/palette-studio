@@ -66,7 +66,7 @@ const AtelierLib = (() => {
     }
     throw err;
   }
-  const manifest = () => fetchRetry('assets/studio/library.json', r => r.json(), { cache: 'no-cache' });
+  const manifest = async () => (await BrushPack.ready) || fetchRetry('assets/studio/library.json', r => r.json(), { cache: 'no-cache' });
 
   let status = null;
   function setStatus(text, fail = false) {
@@ -175,21 +175,39 @@ const AtelierLib = (() => {
   async function install(man) {
     if (installing) return; installing = true;
     const files = man.files.filter(isBrush);
+    const aux = {};
     const items = [];
     const t0 = performance.now();
     try {
+      if (man.classic) {
+        const data = JSON.parse(new TextDecoder().decode(await BrushPack.bytes('brushes/meta/auxiliaryData.json')));
+        for (const x of data.parameters || []) aux[x.guid] = x;
+      }
       for (let i = 0; i < files.length; i++) {
-        const p = files[i].settings.id;
+        const p = files[i].path || files[i].settings.id;
         if (i % 5 === 0) { const s = `기본 브러시 준비 중… ${i}/${files.length}`; setStatus(s); if (typeof progress === 'function') progress(s, true); }
         try {
-          const b = studioBrush(files[i], i);
+          let b;
+          if (man.classic) {
+            const key = files[i].settings.id.slice(3), multi = p.endsWith('.zip');
+            const [cat, name] = key.split('.');
+            const buf = await BrushPack.bytes(p); if (!buf) throw new Error('파일 없음');
+            const notes = [], list = multi ? [await BrushIO._test.multiColorRead(buf, { name: key + '.zip', atelier: true }, notes)] : BrushIO._test.abrRead(buf, { name: key + '.abr', atelier: true }, notes);
+            if (!list.length) throw new Error('브러시 파일 오류');
+            b = list[0];
+            Object.assign(b, { id: 'fr:' + key, name: multi ? MULTI.get(name) || koName(name) : PC_NAME[key] || koName(name), category: cat, atelier: true, custom: false, src: 'Atelier', order: multi ? files.length + [...MULTI.keys()].indexOf(name) : i });
+            const ax = aux[key];
+            if (ax?.angleResponseType != null) b.angleResponseType = ax.angleResponseType;
+            if (ax && ax.smudgeSpacing != null) b.smudgeSpacing = ax.smudgeSpacing;
+            if (ax && ax.sizeResponseType && b.szTilt3) { b.sizePT = true; b.sizeResp = ax.sizeResponseType; }
+          } else b = studioBrush(files[i], i);
           let thumb = b.preview; delete b.preview;
           if (!thumb) { const c = mk(260, 80); drawBrushPreview(c, b); thumb = await new Promise(r => c.toBlob(r, 'image/png')); }
           const rec = await BrushIO.toRecord(b); rec.id = b.id;
           await fdb('readwrite', st => st.put(rec));
           const meta = {}; for (const [k, v] of Object.entries(rec)) if (k !== 'abrOptions' && !k.endsWith('Mask')) meta[k] = v;
           meta.thumb = thumb; items.push(meta);
-        } catch (e) { console.warn('기본 브러시 건너뜀', p, e); }
+        } catch (e) { if (man.classic) throw e; console.warn('기본 브러시 건너뜀', p, e); }
         await yieldNow();
       }
       if (!items.length) throw new Error('받은 브러시가 없어요');

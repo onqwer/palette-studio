@@ -1,7 +1,7 @@
 
 
-const VERSION = 'palette-studio-v0.1.6';
-const SHELL = ['./', 'index.html', 'style.css', 'penlog.js', 'look.js', 'axissnap.js', 'brushlib.js', 'vector.js', 'vectrim.js', 'swatch.js', 'veclayer.js', 'gallery.js', 'jpgenc.js', 'app.js', 'glstroke.js', 'livebrush.js', 'watercolor.js', 'mixer.js', 'blend.js', 'oil.js', 'ribbon.js', 'dynrange.js', 'gpuview.js', 'atelierlib.js', 'ui.js', 'pcurve.js', 'shapes.js', 'tools.js', 'outside.js', 'liquify.js', 'fonts.js', 'localfile.js', 'perspcap.js', 'aids.js', 'touchkey.js', 'artfile.js', 'procgen.js', 'brushio.js', 'palettes.js', 'brushctl.js', 'brushdial.js', 'brushicons.js', 'pentool.js',
+const VERSION = 'palette-studio-v0.1.7';
+const SHELL = ['./', 'index.html', 'style.css', 'penlog.js', 'look.js', 'axissnap.js', 'brushlib.js', 'vector.js', 'vectrim.js', 'swatch.js', 'veclayer.js', 'gallery.js', 'jpgenc.js', 'app.js', 'glstroke.js', 'livebrush.js', 'brushpack.js', 'watercolor.js', 'mixer.js', 'blend.js', 'oil.js', 'ribbon.js', 'dynrange.js', 'gpuview.js', 'atelierlib.js', 'ui.js', 'pcurve.js', 'shapes.js', 'tools.js', 'outside.js', 'liquify.js', 'fonts.js', 'localfile.js', 'perspcap.js', 'aids.js', 'touchkey.js', 'artfile.js', 'procgen.js', 'brushio.js', 'palettes.js', 'brushctl.js', 'brushdial.js', 'brushicons.js', 'pentool.js',
   'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   ...['flat','round','filbert','detail','slab','blocky','glaze'].map(kind => 'assets/studio/oil/oil_' + kind + '.png'),
   ...['oil-flat','oil-round','oil-filbert','oil-detail','oil-glaze','oil-chunky','oil-short','wc-basic','wc-round','wc-flat','wc-soft','wc-splatter'].map(n => 'assets/studio/prev/' + n + '.png'),

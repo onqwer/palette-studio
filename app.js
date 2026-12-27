@@ -1650,7 +1650,7 @@ function paperAsset(id) {
     const img = new Image();
     img.onload = () => { const c = mk(img.naturalWidth, img.naturalHeight); c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0); c.__gpuRepeat = true; c.__gpuMips = true; paperAssets.set(id, { canvas: c, shades: new Map() }); requestRender(); };
     img.onerror = () => { paperAssets.set(id, { error: true }); toast('종이 질감 파일이 없어요 (assets/studio/paper)'); requestRender(); };
-    img.src = `assets/studio/paper/${id}.png`;
+    BrushPack.image(img, `assets/studio/paper/${id}.png`);
   }
   return a.canvas ? a : null;
 }
@@ -2760,8 +2760,9 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.6';
+const APP_VERSION = '0.1.7';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
+BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
 $('btnRedo').onclick = () => history.doRedo();
 $('btnEyedrop').onclick = () => { eyedropMode = !eyedropMode; $('btnEyedrop').classList.toggle('on', eyedropMode); eyeBar(); };
@@ -2795,7 +2796,7 @@ function brushMenu(b, it) {
 function brushCard(b, cur) {
   const it = document.createElement('div'); it.className = 'brush-item' + (b.id === cur ? ' sel' : '');
   const th = b.rib ? `assets/studio/prev/rib-${b.rib}.png` : b.oil || b.wc ? `assets/studio/prev/${b.srcId || b.id}.png` : b.atelier && !(b.saved && !b.multi && !b.vec && b._loaded) && AtelierLib.thumbOf(b.srcId || b.id);
-  if (th) { const im = document.createElement('img'); im.src = th; im.className = b.atelier ? 'thumb' : 'thumb prev'; it.appendChild(im); }
+  if (th) { const im = document.createElement('img'); if (typeof th === 'string' && th.startsWith('assets/studio/')) BrushPack.image(im, th); else im.src = th; im.className = b.atelier ? 'thumb' : 'thumb prev'; it.appendChild(im); }
   else { const c = mk(260, 80); drawBrushPreview(c, b.saved ? { ...b, ...b._orig } : b); it.appendChild(c); }
   const n = document.createElement('div'); n.textContent = brushName(b); it.appendChild(n);
   const fav = brushMeta.fav.includes(b.id), tools = document.createElement('span'), tb = (t, title, f) => { const x = document.createElement('button'); x.textContent = t; x.title = title; x.onclick = ev => { ev.stopPropagation(); f(); }; tools.appendChild(x); return x; };
@@ -3174,6 +3175,17 @@ async function loadCustomBrushes() {
 $('brImport').onclick = () => $('fileBrush').click();
 $('fileBrush').onchange = e => { const files = [...e.target.files]; e.target.value = ''; return importBrushFiles(files); };
 async function importBrushFiles(files) {
+  if (files.length === 1 && /\.brushpack$/i.test(files[0].name)) {
+    if (dirty || stroke) return toast('작품을 먼저 저장한 뒤 다시 가져오세요');
+    try {
+      progress('Classic 브러시 준비 중…');
+      await BrushPack.install(files[0]);
+      alert('Classic 브러시를 설치했습니다. 앱을 다시 열면 적용됩니다.');
+      if (!dirty && !stroke) location.reload();
+    } catch (e) { toast(e.message); }
+    finally { progress(null); }
+    return;
+  }
   let added = 0, firstId = null; const notes = [];
   for (const f of files) {
     try {
