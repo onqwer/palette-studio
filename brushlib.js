@@ -11,7 +11,7 @@ const BrushLib = (() => {
 
   const shows = (b, key = toolKey()) => { const k = kindOf(b); return k !== 'pixel' ? k === key : !['live', 'vector', 'vecEraser'].includes(key) && (!b.srcCat || AtelierLib.inTool(key, b.srcCat)); };
   const inLib = (id, key) => all().filter(b => b.lib === id && shows(b, key) && !brushHidden(b));
-  const cats = key => libs().map(l => ['lib:' + l.id, l.name, inLib(l.id, key).length]).filter(c => c[2]);
+  const cats = key => libs().map(l => ['lib:' + l.id, l.name, inLib(l.id, key).length]).filter(c => c[0] === 'lib:my' || c[2]);
 
   function now(b) {
     const t = T(), cur = t.brushId === b.id, m = settings.brushMem?.[memKey(b)] || {}, v = { size: cur ? t.size : m.size ?? b.size };
@@ -52,12 +52,12 @@ const BrushLib = (() => {
   function refresh() { syncSliders(); saveSettings(); buildBrushList(); requestRender(); }
   const addLib = name => { const l = { id: 'l' + Date.now().toString(36), name }; settings.brushLibs = [...libs(), l]; saveSettings(); return l; };
 
-  function dialog(b, moving) {
+  function dialog(b, moving, target) {
     document.getElementById('brushSaveBox')?.remove(); const box = document.createElement('div'), el = (t, p) => Object.assign(document.createElement(t), p); box.id = 'brushSaveBox';
     const nm = el('input', { type: 'text', value: moving ? brushName(b) : copyName(brushName(b), BRUSHES.map(brushName)), maxLength: 80 }), col = el('input', { type: 'checkbox' }), sel = document.createElement('select'), ok = el('button', { textContent: moving ? '이동' : '저장', className: 'on' }), no = el('button', { textContent: '취소' });
     nm.setAttribute('aria-label', '브러시 이름'); sel.setAttribute('aria-label', '대상 라이브러리');
     const fill = v => { sel.innerHTML = ''; sel.add(new Option('새 라이브러리…', '+')); for (const l of libs()) sel.add(new Option(l.name, l.id)); sel.value = v; };
-    let last = settings.brushLibLast && libs().some(l => l.id === settings.brushLibLast) ? settings.brushLibLast : 'my'; if (moving && b.lib) last = b.lib; fill(last);
+    let last = target || (settings.brushLibLast && libs().some(l => l.id === settings.brushLibLast) ? settings.brushLibLast : 'my'); if (moving && b.lib) last = b.lib; fill(last);
     sel.onchange = () => { if (sel.value !== '+') { last = sel.value; return; } const n = (prompt('새 라이브러리 이름') || '').trim(); if (n) last = addLib(n).id; fill(last); };
     const row = (...k) => { const r = document.createElement('div'); r.className = 'row'; r.append(...k); box.append(r); return r; }, L = t => el('label', { textContent: t });
     box.append(el('h3', { textContent: moving ? '라이브러리로 이동' : '새 브러시로 저장' })); if (!moving) { row(nm); if (!b.rib) { const l = L(''); l.className = 'chk'; l.append(col, ' 색상 포함'); row(l); } }

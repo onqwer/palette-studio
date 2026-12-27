@@ -2760,7 +2760,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.5';
+const APP_VERSION = '0.1.6';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 $('btnUndo').onclick = () => history.doUndo();
 $('btnRedo').onclick = () => history.doRedo();
@@ -2873,7 +2873,7 @@ function buildAtelierList(cur) {
   if (live) cats.push(['__wc', '수채화', BRUSHES.filter(b => b.wc && !b.saved).length], ['__oil', '유화', BRUSHES.filter(b => b.oil && !b.saved).length]);
   else cats.push(['__own', 'Palette 기본', own.length]);
   if (!live && BRUSHES.some(b => b.custom && !b.saved)) cats.push(['__custom', '가져온 브러시', BRUSHES.filter(b => b.custom && !b.saved).length]);
-  if (typeof BrushLib !== 'undefined') cats.push(...BrushLib.cats(toolKey()));
+  if (typeof BrushLib !== 'undefined') cats.unshift(...BrushLib.cats(toolKey()));
   if (hid.length) cats.push(['__hide', '숨긴 브러시', hid.length]);
   let cat = settings.atelierCat; if (cat && !cats.some(c => c[0] === cat)) cat = null;
   const nav = $('brushNav'); nav.innerHTML = '';
@@ -2898,7 +2898,17 @@ function buildAtelierList(cur) {
   back.textContent = '← ' + cats.find(c => c[0] === cat)[1]; back.onclick = () => go(null); nav.appendChild(back);
   if (cat === '__wc' || cat === '__oil') for (const b of BRUSHES.filter(b => (cat === '__wc' ? b.wc : b.oil) && !b.saved && !brushHidden(b))) fl.appendChild(brushCard(b, cur));
   if (cat === '__fav' || cat === '__hide') for (const b of cat === '__fav' ? favs : hid) fl.appendChild(brushCard(b, cur));
-  if (cat.startsWith('lib:')) for (const b of BrushLib.inLib(cat.slice(4), toolKey())) fl.appendChild(brushCard(b, cur));
+  if (cat.startsWith('lib:')) {
+    const items = BrushLib.inLib(cat.slice(4), toolKey());
+    for (const b of items) fl.appendChild(brushCard(b, cur));
+    if (!items.length) {
+      const save = document.createElement('button');
+      save.className = 'cat-row';
+      save.textContent = '현재 도구에 저장된 브러시가 없습니다. 현재 브러시 저장…';
+      save.onclick = () => BrushLib.dialog(curB, false, 'my');
+      fl.appendChild(save);
+    }
+  }
   else if (cat[0] !== '_') for (const b of BRUSHES.filter(b => b.atelier && b.category === cat && !brushHidden(b)).sort((a, c) => brushName(a).localeCompare(brushName(c), 'ko'))) fl.appendChild(brushCard(b, cur));
 }
 
