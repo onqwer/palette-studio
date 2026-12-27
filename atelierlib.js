@@ -222,6 +222,7 @@ const AtelierLib = (() => {
         b._file = { shape: full.shape || null, grainTex: full.grainTex || null, tipRawMask: full.tipRawMask || null, tipW: b._tipWH[0], tipH: b._tipWH[1] };
         applyAtelierLook(b);
       }
+      if (!rec && b.rib) BrushShelf.restore(b);
       b._loaded = true; b._loading = null;
       loaded.push(b);
 

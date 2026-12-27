@@ -160,6 +160,16 @@ const VecTool = {
       bbox: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, dirty: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, lx: pt.x, ly: pt.y, sx: pt.x, sy: pt.y, sp: p0, raw: [pt], pSum: p, pN: 1, shape: null, stillT: null, anchor: null, startTime: performance.now(), dist: 0, dabs: [],
       slop: { d: 0, x: pt.x, y: pt.y, t: now }, sAlt: tilt?.alt ?? null, az: tilt?.azF ?? null, v: .05, at: { x: pt.x, y: pt.y, tilt } };
     wctx.globalCompositeOperation = 'copy'; wctx.globalAlpha = 1; wctx.drawImage(L.canvas, 0, 0); wctx.globalCompositeOperation = 'source-over';
+    if (o.sharedTip || o.sharedTex) {
+      const tip = BrushShelf.canvas(o.sharedTip), grain = BrushShelf.canvas(o.sharedTex);
+      if (tip || grain) {
+        const tile = mk(64,64), x = tile.getContext('2d');
+        if (tip) x.drawImage(tip,0,0,64,64);
+        else x.fillRect(0,0,64,64);
+        if (grain) { x.globalCompositeOperation = 'destination-in'; x.drawImage(grain,0,0,64,64); }
+        stroke.tile = { alpha:btoa(String.fromCharCode(...BrushIO.canvasToMask(tile).a)), size:Math.max(4,o.size) };
+      }
+    }
     stroke.V = this.fresh(stroke); startClock(stroke, pt, time); requestRender();
   },
   fresh: st => new VecBrush.Stroke(st.vec, viewScale(viewM), st.seed),
@@ -191,7 +201,7 @@ const VecTool = {
     q.forEach((a, i) => st.V.fix(a.x, a.y, s, st.ptype === 'pen' ? st.v : -1, st.sAlt ?? 90, st.az ?? null, i * dt)); if (q.length === 2) st.V.P.splice(1, 0, { ...st.V.P[0], x: (q[0].x + q[1].x) / 2, y: (q[0].y + q[1].y) / 2, t: dt / 2 }); st.stale = true;
   },
   shapes(st, p = st.V.poses()) {
-    const o = st.vec, col = settings.color, ink = this.ink(), one = { k: 's', p, round: o.round, ...(o.tilt ? { turn: true, ang: o.angle * Math.PI / 180 } : {}), color: col, ...(o.ratio ? { ratio: o.ratio, ...(st.mode !== 'erase' && ink.ia > 0 ? { inner: ink.inner, ...(ink.ia < 1 ? { ia: ink.ia } : {}) } : {}) } : {}), ...(st.mode === 'erase' ? { erase: true } : ink.a < 1 ? { a: ink.a } : {}) }; if (!p.length) return [];
+    const o = st.vec, col = settings.color, ink = this.ink(), one = { k: 's', p, ...(st.tile ? {tile:st.tile} : {}), round: o.round, ...(o.tilt ? { turn: true, ang: o.angle * Math.PI / 180 } : {}), color: col, ...(o.ratio ? { ratio: o.ratio, ...(st.mode !== 'erase' && ink.ia > 0 ? { inner: ink.inner, ...(ink.ia < 1 ? { ia: ink.ia } : {}) } : {}) } : {}), ...(st.mode === 'erase' ? { erase: true } : ink.a < 1 ? { a: ink.a } : {}) }; if (!p.length) return [];
     const mats = [null]; if (st.sym) { const a = mirrorPoints(st.sym, 0, 0, 0), u = mirrorPoints(st.sym, 1, 0, 0), v = mirrorPoints(st.sym, 0, 1, 0); a.forEach((q, i) => mats.push([u[i].x - q.x, v[i].x - q.x, q.x, u[i].y - q.y, v[i].y - q.y, q.y, 0, 0, 1])); }
     return mats.map(m => m ? { ...one, m } : one);
   },
@@ -201,7 +211,7 @@ const VecTool = {
     if (st.owner !== V) { st.owner = V; st.done = 0; st.O = []; st.I = []; }
     const ratio = st.vec.ratio, each = (ratio || st.out[0].a != null) && st.out.length <= 4, slot = k => each ? k : 0, ink = (s, k) => k ? s.inner || '#000' : s.erase ? '#000' : s.color, part = (s, a, b) => ({ ...s, p: s.p.slice(a * 5, (b + 1) * 5) }), base = () => { const c = mk(doc.w, doc.h); return c.getContext('2d'); };
     const B = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, add = (B, b, k = 0) => { B.x0 = Math.min(B.x0, b.x0 - k); B.y0 = Math.min(B.y0, b.y0 - k); B.x1 = Math.max(B.x1, b.x1 + k); B.y1 = Math.max(B.y1, b.y1 + k); };
-    if (V.fixed > st.done + 12) { const a = st.done, b = V.fixed - 1; st.out.forEach((s, k) => { const q = part(s, a, b); add(B, VecBrush.bounds(q), 1); add(st.bbox, VecBrush.bounds(q), 1); const O = st.O[slot(k)] ||= base(); O.fillStyle = ink(s); O.fill(VecBrush.pathOf(q, 1, s.m)); if (ratio) { const I = st.I[slot(k)] ||= base(); I.fillStyle = ink(s, 1); I.fill(VecBrush.pathOf(q, 1 - ratio, s.m)); } }); st.done = b; }
+    if (V.fixed > st.done + 12) { const a = st.done, b = V.fixed - 1; st.out.forEach((s, k) => { const q = part(s, a, b); add(B, VecBrush.bounds(q), 1); add(st.bbox, VecBrush.bounds(q), 1); const O = st.O[slot(k)] ||= base(); O.fillStyle = s.tile ? VecBrush.tileFill(O,s) : ink(s); O.fill(VecBrush.pathOf(q, 1, s.m)); if (ratio) { const I = st.I[slot(k)] ||= base(); I.fillStyle = ink(s, 1); I.fill(VecBrush.pathOf(q, 1 - ratio, s.m)); } }); st.done = b; }
     const T = st.out.map(s => part(s, st.done, n - 1));
     const now = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }; for (const s of T) add(now, VecBrush.bounds(s), 1); add(B, now); if (st.prev) add(B, st.prev); st.prev = now; add(st.bbox, now); add(st.dirty, B); st.fresh = B;
     const x0 = clamp(Math.floor(B.x0), 0, doc.w), y0 = clamp(Math.floor(B.y0), 0, doc.h), w = clamp(Math.ceil(B.x1), 0, doc.w) - x0, h = clamp(Math.ceil(B.y1), 0, doc.h) - y0; if (w <= 0 || h <= 0) return;
@@ -209,7 +219,7 @@ const VecTool = {
     sctx.clearRect(x0, y0, w, h);
 
     for (const [k, G] of (each ? T.map(s => [s]) : [T]).entries()) {
-      x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h); from(st.O[k]); for (const s of G) { x.fillStyle = ink(s); x.fill(VecBrush.pathOf(s, 1, M(s.m))); }
+      x.globalCompositeOperation = 'source-over'; x.clearRect(0, 0, w, h); from(st.O[k]); for (const s of G) { x.fillStyle = s.tile ? VecBrush.tileFill(x,s,-x0,-y0) : ink(s); x.fill(VecBrush.pathOf(s, 1, M(s.m))); }
       if (ratio || G[0].a != null) this.hollow(x, G[0], ratio && (z => { if (st.I[k]) z.drawImage(st.I[k].canvas, x0, y0, w, h, 0, 0, w, h); for (const s of G) { z.fillStyle = ink(s, 1); z.fill(VecBrush.pathOf(s, 1 - ratio, M(s.m))); } }), w, h);
       sctx.drawImage(st.tmp, 0, 0, w, h, x0, y0, w, h);
     }
@@ -250,6 +260,14 @@ const VecTool = {
     const box = $('vecSet'), o = this.opts(); box.innerHTML = ''; const upd = () => { syncSliders(); };
     const sl = (t, k, a, b, get, set, un = '%', st = 1) => { const l = document.createElement('label'), i = document.createElement('input'); l.append(t + ' ', i); Object.assign(i, { type: 'range', min: a, max: b, step: st }); box.appendChild(l); i.value = get(o[k]); rangeValue(i, v => Math.round(v) + un); i.oninput = () => { this.setOpt(k, set(+i.value)); upd(); }; };
     const ck = (t, k) => { const l = document.createElement('label'), i = document.createElement('input'); l.className = 'chk'; i.type = 'checkbox'; i.checked = !!o[k]; l.append(i, t); box.appendChild(l); i.onchange = () => { this.setOpt(k, i.checked ? (k === 'tilt' ? 4 : ['ratio', 'jitter'].includes(k) ? VecBrush.SPECS[brushById(T().brushId).vec][k] || { ratio: .5, jitter: .8 }[k] : 1) : 0); this.settings(); upd(); }; }, pc = v => Math.round(v * 100), un = v => v / 100;
+    for (const [kind,label,key] of [['tip','모양','sharedTip'],['tex','질감','sharedTex']]) {
+      const row = document.createElement('label'), sel = document.createElement('select');
+      sel.add(new Option('브러시 기본',''));
+      BrushShelf.options(sel,kind);
+      sel.value = o[key] || '';
+      sel.onchange = () => this.setOpt(key,sel.value);
+      row.append(label,sel); box.append(row);
+    }
     sl('원형율', 'round', 5, 100, pc, un); sl('각도', 'angle', 0, 180, v => v, v => v, '°');
     const m = document.createElement('label'), s = document.createElement('select'); m.append('테이퍼 모드 ', s); s.add(new Option('길이', 0)); s.add(new Option('속도', 1)); s.value = o.taperMode; s.onchange = () => this.setOpt('taperMode', +s.value); box.appendChild(m);
     sl('시작 테이퍼', 'taper0', 0, 100, pc, un); sl('끝 테이퍼', 'taper1', 0, 100, pc, un);

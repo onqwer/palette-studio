@@ -74,12 +74,10 @@ function applyBrushValues(b) {
   }
   return b;
 }
-const BRUSHES = DEFAULT_BRUSHES.map(b => applyBrushValues(keepOrig({ ...b, ...(({ tipName, texName }) => ({ ...(tipName !== undefined && { tipName }), ...(texName !== undefined && { texName }) }))(brushOverrides[b.id] || {}) })));
+const BRUSHES = DEFAULT_BRUSHES.map(b => applyBrushValues(keepOrig({...b})));
 
 for (const b of ProcGen.buildPresets({ spacing: 0.1, stream: 0.2, hard: 0.9, flow: 1, jitter: 0, pSize: 0.5, pOpac: 0.3, grain: 0, tilt: 0 })) {
-  const o = brushOverrides[b.id] || {}; applyBrushValues(keepOrig(b)); if (o.tipName !== undefined) b.tipName = o.tipName; if (o.texName !== undefined) b.texName = o.texName;
-  if (o.tipName) b.shape = o.tipName === 'round' ? null : ProcGen.tip(o.tipName, 7);
-  if (o.texName !== undefined) b.grainTex = o.texName ? ProcGen.pattern(o.texName, 5) : null;
+  applyBrushValues(keepOrig(b));
   BRUSHES.push(b);
 }
 
@@ -839,7 +837,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   if (mode === 'live') {
     const continuing = typeof LiveWC !== 'undefined' && LiveWC.layer === L;
     if (typeof LiveWC !== 'undefined' && LiveWC.ok && !LiveWC.ready(b.wc)) { LiveWC.prepare(b.wc).catch(err => toast(err.message)); return toast('수채 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
-    if (!beginWatercolor(L, b.wc, sel, { ...b.wcs, angle: b.angle || 0 })) { toast('수채화를 시작할 수 없어요. WebGL 2 지원과 그래픽 메모리를 확인하세요.'); return; }
+    if (!beginWatercolor(L, b.wc, sel, { ...b.wcs, angle: b.angle || 0, material: BrushShelf.live(b) })) { toast('수채화를 시작할 수 없어요. WebGL 2 지원과 그래픽 메모리를 확인하세요.'); return; }
     if (continuing) {
       try {
         const prior = LiveWC.peek((l,r) => l.ctx.getImageData(r.x,r.y,r.w,r.h), L.alphaLock);
@@ -891,13 +889,13 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   }
   else if (oil) {
     const n = symCount(stroke.sym);
-    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
+    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
     stroke.oilq = oilSet(b).quality;
     if (!stroke.oilr) { stroke = null; return toast('유화를 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
   }
   else if (rib) {
     const maps = [(x, y) => [x, y], ...(stroke.sym ? mirrorPoints(stroke.sym, 0, 0, 0).map((_, i) => (x, y) => { const m = mirrorPoints(stroke.sym, x, y, 0)[i]; return [m.x, m.y]; }) : [])].map(f => { const o = f(0, 0), u = f(1, 0), v = f(0, 1); return [u[0] - o[0], u[1] - o[1], v[0] - o[0], v[1] - o[1], ...o]; });
-    stroke.ribr = Ribbon.begin(L, doc.w, doc.h, { kind: b.rib, inkA, col: L.isMask ? [1, 1, 1] : hexRGB(settings.color), lock: L.alphaLock, sel, erase: mode === 'erase', mask: !!L.isMask, opacity: stroke.opacity, maps, blend: mode === 'paint' && !L.isMask ? brushBlend(b) : strokeBlend(stroke) });
+    stroke.ribr = Ribbon.begin(L, doc.w, doc.h, { kind: b.rib, material: BrushShelf.live(b), inkA, col: L.isMask ? [1, 1, 1] : hexRGB(settings.color), lock: L.alphaLock, sel, erase: mode === 'erase', mask: !!L.isMask, opacity: stroke.opacity, maps, blend: mode === 'paint' && !L.isMask ? brushBlend(b) : strokeBlend(stroke) });
     if (!stroke.ribr) { stroke = null; return toast('획을 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
     stroke.rt0 = time ?? strokeClock(); stroke.run = 0; stroke.sAlt = tiltInfo && tiltInfo.alt != null ? tiltInfo.alt : null; startClock(stroke, pt, time); const A = Ribbon.tapAttr(b.rib, stroke.size, stroke.flow, { p: p0, v: ptype === 'pen' ? 0 : -1 }, stroke.dyn);
     growBox(stroke, pt.x, pt.y, A[0]); Ribbon.dot(pt.x, pt.y, A); requestRender(); return;
@@ -2681,8 +2679,8 @@ async function resetBrush(b) {
   if (brushOverrides[b.id]) { delete brushOverrides[b.id].tipName; delete brushOverrides[b.id].texName; }
   store.save('brushes', brushOverrides);
   applyBrushValues(b); tipCache.clear(); grainCache.clear();
-  if (b.custom) { delete b.tipName; delete b.texName; applyAtelierLook(b); saveCustomBrushSoon(b); }
-  else if ('tipName' in o || 'texName' in o) { delete b.tipName; delete b.texName; b._loaded = false; await AtelierLib.ensure(b); }
+  if (b.custom) { delete b.tipName; delete b.texName; applyAtelierLook(b); await saveCustomBrushSoon(b,true); }
+  else if ('tipName' in o || 'texName' in o) { delete b.tipName; delete b.texName; if (b._file) applyAtelierLook(b); else { b._loaded = false; await AtelierLib.ensure(b); } }
   applyBrushDefaults(b); syncSliders(); syncLiveOptions(); saveSettings(); buildBrushList(); requestRender();
 }
 function applyBrushDefaults(b, id = toolKey()) {
@@ -2762,7 +2760,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.2';
+const APP_VERSION = '0.1.3';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 $('btnUndo').onclick = () => history.doUndo();
 $('btnRedo').onclick = () => history.doRedo();
@@ -2908,8 +2906,8 @@ const TIP_LABEL = { round: '둥근 끝', chalk: '분필', charcoal: '목탄', br
 const TEX_LABEL = { paper: '종이', noise: '노이즈', canvas: '캔버스 천', dots: '점 (하프톤)' };
 
 function applyAtelierLook(b) {
-  const f = b._file; if (!b.atelier || !f) return;
-  const tip = b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null;
+  const f = b._file; if (!f) return;
+  const tip = b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null;
   if (b.tipName === undefined) Object.assign(b, { shape: f.shape, tipRawMask: f.tipRawMask, tipW: f.tipW, tipH: f.tipH });
   else if (!tip) Object.assign(b, { shape: null, tipRawMask: null, tipW: undefined, tipH: undefined });
   else {
@@ -2917,64 +2915,219 @@ function applyAtelierLook(b) {
     for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3];
     Object.assign(b, { shape: tip, tipRawMask: { w, h, a }, tipW: w, tipH: h });
   }
-  b.grainTex = b.texName === undefined ? f.grainTex : b.texName === 'png' ? b.pngTex && BrushIO.maskRecordToCanvas(b.pngTex) : b.texName ? ProcGen.pattern(b.texName, 5) : null;
+  b.grainTex = b.texName === undefined ? f.grainTex : b.texName?.startsWith('saved:') ? BrushShelf.canvas(b.texName) : b.texName === 'png' ? b.pngTex && BrushIO.maskRecordToCanvas(b.pngTex) : b.texName ? ProcGen.pattern(b.texName, 5) : null;
 }
+const BrushShelf = (() => {
+  const items = new Map();
+  let db;
+  async function transaction(write, fn) {
+    if (!db) db = await new Promise((resolve, reject) => {
+      const r = indexedDB.open('palette-brush-materials', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('materials', {keyPath:'id'});
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+    });
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('materials', write ? 'readwrite' : 'readonly');
+      const req = fn(tx.objectStore('materials'));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error);
+    });
+  }
+  async function load() {
+    const all = await transaction(false, s => s.getAll());
+    for (const item of all) items.set(item.id, item);
+  }
+  function canvas(id) {
+    const item = items.get(id);
+    return item ? BrushIO.maskRecordToCanvas(item.mask) : null;
+  }
+  async function save(kind, c, name) {
+    const mask = BrushIO.canvasToMask(c);
+    if (!mask.a.some(Boolean)) throw Error('빈 이미지는 저장할 수 없어요');
+    for (const item of items.values()) {
+      const m = item.mask;
+      if (item.kind === kind && m.w === mask.w && m.h === mask.h && m.a.every((a,i) => a === mask.a[i])) return item.id;
+    }
+    const id = 'saved:' + Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    const label = name.slice(0,40);
+    let title = label, i = 2;
+    while ([...items.values()].some(x => x.kind === kind && x.title === title)) title = label + ' ' + i++;
+    const item = {id, kind, title, mask, time:Date.now()};
+    await transaction(true, s => s.add(item));
+    items.set(id, item);
+    return id;
+  }
+  function options(sel,kind) {
+    for (const x of [...items.values()].filter(x => x.kind === kind).sort((a,b)=>b.time-a.time)) {
+      sel.add(new Option('저장 · ' + x.title,x.id));
+    }
+  }
+  function restore(b) {
+    const o = brushOverrides[b.id] || {};
+    if (!b._file) b._file = {shape:b.origShape || b.shape,grainTex:b.origGrain || b.grainTex,tipRawMask:b.tipRawMask,tipW:b.tipW,tipH:b.tipH};
+    if (!b.custom) {
+      if (!("tipName" in o) && !("texName" in o)) return;
+      if ('tipName' in o) b.tipName = o.tipName;
+      if ('texName' in o) b.texName = o.texName;
+    }
+    if (b.tipName !== undefined || b.texName !== undefined) applyAtelierLook(b);
+  }
+  const liveCache = new WeakMap();
+  function live(b) {
+    const src = b.tipName ? b.shape || ProcGen.tip('round',7) : null;
+    const grain = b.texName ? b.grainTex : null;
+    const depth = b.grainDepth ?? 0.7, scale = b.grainScale || 1;
+    const prev = liveCache.get(b);
+    if (prev && prev.src === src && prev.grain === grain && prev.depth === depth && prev.scale === scale && prev.texName === b.texName) return prev;
+    const result = { src,grain,depth,scale,texName:b.texName };
+    if (src) {
+      const c = mk(512,512), ctx = c.getContext('2d');
+      ctx.fillStyle = 'black'; ctx.fillRect(0,0,512,512);
+      ctx.drawImage(src,0,0,512,512);
+      result.tip = c;
+    }
+    if (grain || b.texName === '') {
+      const c = mk(512,512), ctx = c.getContext('2d');
+      ctx.fillStyle = '#808080'; ctx.fillRect(0,0,512,512);
+      if (grain) {
+        const tile = mk(grain.width,grain.height), x = tile.getContext('2d');
+        x.fillStyle = 'black'; x.fillRect(0,0,tile.width,tile.height); x.drawImage(grain,0,0);
+        ctx.globalAlpha = depth; ctx.scale(scale,scale);
+        ctx.fillStyle = ctx.createPattern(tile,'repeat'); ctx.fillRect(0,0,512/scale,512/scale);
+      }
+      result.paper = c;
+    }
+    liveCache.set(b,result);
+    return result;
+  }
+  async function importItems(list) {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      const m = item?.mask;
+      if (!m || typeof item.id !== 'string' || !/^saved:[0-9-]+$/.test(item.id) ||
+          !['tip','tex'].includes(item.kind) || typeof item.title !== 'string' ||
+          !(m.a instanceof Uint8Array) || ![m.w,m.h].every(n => Number.isInteger(n) && n > 0 && n <= 4096) ||
+          m.w*m.h !== m.a.length || items.has(item.id)) continue;
+      await transaction(true, s => s.add(item));
+      items.set(item.id,item);
+    }
+  }
+  async function source(b,kind) {
+    const tip = kind === 'tip';
+    const current = tip ? b.shape : b.grainTex;
+    if (current) return current;
+    const builtin = (tip ? b.tipName : b.texName) === undefined;
+    if (builtin && (b.wc || b.oil || b.rib)) {
+      let path;
+      if (b.oil) path = 'oil/' + (tip ? 'oil_' + Oil.SPECS[b.oil].file : 'mat-iris-canvas-1');
+      else if (b.wc) path = !tip ? 'paper/mat_gem_3' : WC_SPECS[b.wc].stamp ? 'stamp/' + WC_SPECS[b.wc].stamp : null;
+      else if (!tip && b.rib !== 'pen') path = 'sketch/' + (b.rib === 'pencil' ? 'pencil_s2-50_30b' : 'marker_4');
+      if (path) {
+        const response = await fetch('assets/studio/' + path + '.png');
+        if (!response.ok) throw Error('missing material');
+        return BrushIO.imageToMask(await response.blob(),tip ? 'shape' : 'grain');
+      }
+      if (tip && b.rib) {
+        const w = 256, h = 256, a = new Uint8Array(w*h), data = Ribbon.tipLevel(b.rib,w);
+        for (let i=0;i<a.length;i++) {
+          const prev = i%w ? data[(i-1)*4] : 0;
+          a[i] = Math.min(255,Math.round((data[i*4]-prev)*w*127.5));
+        }
+        return BrushIO.maskRecordToCanvas({w,h,a});
+      }
+    }
+    return tip ? baseTip(b) : null;
+  }
+  return {load,canvas,save,options,restore,live,source,importItems,exportItems:()=>[...items.values()]};
+})();
+
 function buildShapePicker(b) {
   const tipSel = $('bsTip'), texSel = $('bsTex');
-  const opt = (sel, v, l) => { const o = document.createElement('option'); o.value = v; o.textContent = l; sel.appendChild(o); };
-  tipSel.innerHTML = ''; texSel.innerHTML = '';
-  if (b.origShape || (b._file && b._file.shape) || (b.shape && !b.tipName)) opt(tipSel, 'orig', '파일 원본');
-  for (const k of ProcGen.TIP_KINDS) opt(tipSel, k, TIP_LABEL[k] + (k === 'round' ? '' : ' (생성)'));
-  if (b.custom) opt(tipSel, 'png', '내 PNG 불러오기…');
-  opt(texSel, 'none', '없음');
-  if (b.origGrain || (b._file && b._file.grainTex) || (b.grainTex && !b.texName)) opt(texSel, 'orig', '파일 원본');
-  for (const k of ProcGen.TEX_STYLES) opt(texSel, k, TEX_LABEL[k] + ' (생성)');
-  if (b.custom) opt(texSel, 'png', '내 PNG 불러오기…');
-  tipSel.value = b.tipName || (b.shape ? 'orig' : 'round');
-  texSel.value = b.texName !== undefined ? (b.texName || 'none') : (b.grainTex ? 'orig' : 'none');
+  const opt = (sel,v,label) => sel.add(new Option(label,v));
+  tipSel.innerHTML = texSel.innerHTML = '';
+  opt(tipSel,'orig','브러시 기본');
+  opt(texSel,'orig','브러시 기본');
+  opt(texSel,'none','없음');
+  for (const [sel,kind] of [[tipSel,'tip'],[texSel,'tex']]) {
+    opt(sel,'png','PNG 가져오기…');
+    BrushShelf.options(sel,kind);
+  }
+  for (const k of ProcGen.TIP_KINDS) opt(tipSel,k,TIP_LABEL[k]);
+  for (const k of ProcGen.TEX_STYLES) opt(texSel,k,TEX_LABEL[k]);
+  tipSel.value = b.tipName || 'orig';
+  texSel.value = b.texName === undefined ? 'orig' : b.texName || 'none';
   $('bsGrainDepth').value = b.grainDepth ?? 0.7; $('bsGrainScale').value = b.grainScale ?? 1;
-  const changed = () => {
+  const persist = async () => {
     tipCache.clear(); grainCache.clear();
-    if (b.custom) saveCustomBrushSoon(b);
-    else { brushOverrides[b.id] = { ...(brushOverrides[b.id] || {}), tipName: b.tipName, texName: b.texName }; store.save('brushes', brushOverrides); }
+    if (b.custom) await saveCustomBrushSoon(b,true);
+    else {
+      const o = brushOverrides[b.id] ||= {};
+      for (const k of ['tipName','texName']) if (b[k] === undefined) delete o[k]; else o[k] = b[k];
+      store.save('brushes', brushOverrides);
+    }
+    buildBrushList();
   };
-  const pickPng = kind => new Promise(res => {
-    const f = $('filePng'); f.value = '';
-    f.onchange = async () => { const file = f.files[0]; if (!file) return res(null); try { res(await BrushIO.imageToMask(file, kind)); } catch (e) { toast('이미지를 읽지 못했어요'); res(null); } };
-    f.click();
+  const pickPng = kind => new Promise(resolve => {
+    const input = $('filePng'); input.value = '';
+    input.oncancel = () => resolve(null);
+    input.onchange = async () => {
+      const file = input.files[0];
+      if (!file) return resolve(null);
+      try {
+        const c = await BrushIO.imageToMask(file,kind === 'tip'?'shape':'grain');
+        resolve(await BrushShelf.save(kind,c,file.name.replace(/\.[^.]+$/,'')));
+      } catch { toast('이미지를 읽거나 저장하지 못했어요'); resolve(null); }
+    };
+    input.click();
   });
-  tipSel.onchange = async () => {
-    const v = tipSel.value;
-    if (b.atelier && b._file) { if (v === 'png') { const c = await pickPng('shape'); if (!c) return buildShapePicker(b); b.pngTip = BrushIO.canvasToMask(c); } b.tipName = v === 'orig' || (v === 'round' && b.tipCalc) ? undefined : v; applyAtelierLook(b); changed(); buildBrushList(); return; }
-    if (b.custom && b.shape && !b.origShape && !b.tipName) b.origShape = b.shape;
-    if (v === 'png') { const c = await pickPng('shape'); if (!c) return buildShapePicker(b); b.shape = c; b.tipName = 'png'; }
-    else if (v === 'orig') { b.shape = b.origShape || b.shape; b.tipName = undefined; }
-    else { b.shape = v === 'round' ? (b.custom ? ProcGen.tip('round') : null) : ProcGen.tip(v, 7); b.tipName = v; }
-    changed(); buildBrushList();
-  };
-  texSel.onchange = async () => {
-    const v = texSel.value;
-    if (b.atelier && b._file) { if (v === 'png') { const c = await pickPng('grain'); if (!c) return buildShapePicker(b); b.pngTex = BrushIO.canvasToMask(c); } b.texName = v === 'orig' || (v === 'none' && !b._file.grainTex) ? undefined : v === 'none' ? '' : v; applyAtelierLook(b); if (b.grainDepth == null && b.texName) setBrushValue(b, 'grainDepth', 0.6); changed(); buildBrushList(); return; }
-    if (b.custom && b.grainTex && !b.origGrain && b.texName === undefined) b.origGrain = b.grainTex;
-    if (v === 'png') { const c = await pickPng('grain'); if (!c) return buildShapePicker(b); b.grainTex = c; b.texName = 'png'; }
-    else if (v === 'orig') { b.grainTex = b.origGrain || b.grainTex; b.texName = undefined; }
-    else if (v === 'none') { b.grainTex = null; b.texName = ''; }
-    else { b.grainTex = ProcGen.pattern(v, 5); b.texName = v; if (b.grainDepth == null) setBrushValue(b, 'grainDepth', 0.6); }
-    changed(); buildBrushList();
-  };
+  for (const [sel,kind,key] of [[tipSel,'tip','tipName'],[texSel,'tex','texName']]) {
+    sel.onchange = async () => {
+      let v = sel.value;
+      if (v === 'png') v = await pickPng(kind);
+      if (!v) return buildBrushList();
+      if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
+      if (!b._file) BrushShelf.restore(b);
+      b[key] = v === 'orig' ? undefined : v === 'none' ? '' : v;
+      applyAtelierLook(b);
+      if (kind === 'tex' && b.texName && b.grainDepth == null) setBrushValue(b,'grainDepth',0.7);
+      await persist();
+    };
+    const save = $(kind === 'tip' ? 'bsShareTip' : 'bsShareTex');
+    save.disabled = kind === 'tex' && !b.grainTex && !(b.texName === undefined && (b.oil || b.wc || (b.rib && b.rib !== 'pen')));
+    save.onclick = async () => {
+      try {
+        if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
+        const c = await BrushShelf.source(b,kind);
+        if (!c) return;
+        await BrushShelf.save(kind,c,brushName(b));
+        buildBrushList();
+        toast('공용 목록에 저장했어요');
+      } catch { toast('저장하지 못했어요. 기기 저장 공간을 확인하세요'); }
+    };
+  }
+
+
   if (typeof BrushIcons !== 'undefined') BrushIcons.sync(b);
   $('bsGrainDepth').oninput = e => { setBrushValue(b, 'grainDepth', parseFloat(e.target.value)); if (b.atelier) b.texDepth = b.grainDepth; tipCache.clear(); grainCache.clear(); };
   $('bsGrainScale').oninput = e => { setBrushValue(b, 'grainScale', parseFloat(e.target.value)); tipCache.clear(); grainCache.clear(); };
 }
 const brushSaveT = new Map();
-function saveCustomBrushSoon(b) {
+function saveCustomBrushSoon(b, immediate = false) {
   clearTimeout(brushSaveT.get(b.id));
-  brushSaveT.set(b.id, setTimeout(async () => { const r = await BrushIO.toRecord({ ...b, ...b._orig }); delete r._orig; idbS('brushes', 'readwrite', st => st.put(r)); }, 600));
+  const save = async () => {
+    try {
+      const r = await BrushIO.toRecord({ ...b, ...b._orig });
+      await idbS('brushes','readwrite',st => st.put(r));
+    } catch { toast('브러시 설정을 저장하지 못했어요'); }
+  };
+  if (immediate) return save();
+  brushSaveT.set(b.id,setTimeout(save,600));
 }
 async function loadCustomBrushes() {
   const recs = (await idbS('brushes', 'readonly', st => st.getAll())) || [];
   recs.sort((a, b) => (a.added || 0) - (b.added || 0));
-  for (const r of recs) { try { const b = await BrushIO.fromRecord(r); if (b.atelier) { b._loaded = true; BrushIO.keepFile(b); applyAtelierLook(b); } BRUSHES.push(applyBrushValues(keepOrig(b))); } catch (e) { console.warn('브러시 불러오기 실패', e); } }
+  for (const r of recs) { try { const b = await BrushIO.fromRecord(r); if (b.atelier) { b._loaded = true; BrushIO.keepFile(b); applyAtelierLook(b); } else if (b.tipName !== undefined || b.texName !== undefined) BrushShelf.restore(b); BRUSHES.push(applyBrushValues(keepOrig(b))); } catch (e) { console.warn('브러시 불러오기 실패', e); } }
 }
 $('brImport').onclick = () => $('fileBrush').click();
 $('fileBrush').onchange = e => { const files = [...e.target.files]; e.target.value = ''; return importBrushFiles(files); };
@@ -4385,6 +4538,8 @@ if (window.visualViewport) visualViewport.addEventListener('resize', reMeasure);
 
 (async function init() {
   resize(); setColor(settings.color, false, true); syncSliders(); syncOptions(); updateUndoButtons();
+  try { await BrushShelf.load(); } catch { toast('공용 모양과 질감을 열지 못했어요'); }
+  for (const b of BRUSHES) BrushShelf.restore(b);
   try { await loadCustomBrushes(); } catch (err) { console.error(err); }
   finishBrushReset();
   if (typeof AtelierLib !== 'undefined') AtelierLib.init().then(() => { Swatch.restore().catch(err => console.error('다색 견본', err)); if (settings.fingerDraw) altReady(altTool(settings.fingerTool)); altReady(altTool(settings.fingerHold)); }).catch(err => console.error('기본 브러시', err));

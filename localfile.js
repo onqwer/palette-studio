@@ -76,6 +76,7 @@ const LocalFile = {
   async fontRecords(filter) { const out = []; for (const r of await Fonts.tx('readonly', s => s.getAll()).catch(() => [])) if (filter(r)) out.push(PackFile.record({ k: 'fonts', id: r.id, name: r.name }, r)); return out; },
   settingsRecord() {
     const v = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('palette.') && !this.SKIP.includes(k.slice(8))) v[k] = localStorage.getItem(k); }
+    v.materials = BrushShelf.exportItems();
     return PackFile.record({ k: 'settings' }, v);
   },
   async storeRecords(name) { const out = [], ids = await idbS(name, 'readonly', st => st.getAllKeys()); for (const id of ids) { const r = await idbS(name, 'readonly', st => st.get(id)); if (r) out.push(PackFile.record({ k: name, id: r.id, name: r.name || '' }, r)); } return out; },
@@ -156,7 +157,9 @@ const LocalFile = {
         } catch (err) { console.error('불러오기', e.meta, err); bad++; }
       }
       const msg = `${put}개를 불러왔어요` + (had ? `, 이미 있던 ${had}개는 그대로` : '') + (bad ? `, ${bad}개는 읽지 못했어요` : '');
-      if (set) for (const [k, v] of Object.entries(await PackFile.load(f, set))) if (k.startsWith('palette.') && !this.SKIP.includes(k.slice(8)) && typeof v === 'string') localStorage.setItem(k, v);
+      const restored = set && await PackFile.load(f, set);
+      if (restored) await BrushShelf.importItems(restored.materials);
+      if (restored) for (const [k, v] of Object.entries(restored)) if (k.startsWith('palette.') && !this.SKIP.includes(k.slice(8)) && typeof v === 'string') localStorage.setItem(k, v);
       if (set || work.some(e => e.meta.k === 'brushes' || e.meta.k === 'palettes')) { alert(msg + '\n앱을 다시 엽니다.'); location.reload(); return; }
       toast(msg); if (!$('gallery').classList.contains('hidden')) showGallery();
     });

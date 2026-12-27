@@ -35,7 +35,7 @@ const BrushLib = (() => {
     const c = { ...b, ...now(b), id: 'sv:' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name, lib, saved: true, custom: true, added: Date.now(), srcId: b.srcId || b.id, srcCat: b.srcCat || b.category };
     for (const k of ['category', 'order', 'src', '_loading', 'ink']) delete c[k];
     if (color && !b.rib) c.ink = settings.color; if (b.vec) c.eraser = toolKey() === 'vecEraser';
-    const r = await put(c), n = keepOrig(await BrushIO.fromRecord(r)); if (n.atelier) { n._loaded = true; BrushIO.keepFile(n); applyAtelierLook(n); }
+    const r = await put(c), n = keepOrig(await BrushIO.fromRecord(r)); if (n.atelier) { n._loaded = true; BrushIO.keepFile(n); applyAtelierLook(n); } else if (!n.vec) BrushShelf.restore(n);
     BRUSHES.push(applyBrushValues(n)); return n;
   }
   async function update(b) { Object.assign(b, now(b)); await put(b); forget(b); applyBrushValues(keepOrig(b)); applyBrushDefaults(b); refresh(); toast('브러시를 업데이트했어요'); }

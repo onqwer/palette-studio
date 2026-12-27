@@ -173,10 +173,14 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
   const load = n => files[n] ||= new Promise((res, rej) => { const i = new Image(); i.onload = () => { files[n].img = i; res(i); }; i.onerror = () => { delete files[n]; rej(new Error('유화 붓 그림을 불러오지 못했어요: ' + n)); }; i.src = src(n); });
   const prepare = kind => Promise.all([load('oil_' + SPECS[kind].file), load('mat-iris-canvas-1')]);
   const ready = kind => !!(files['oil_' + SPECS[kind].file]?.img && files['mat-iris-canvas-1']?.img);
-  function textures(kind) {
+  function textures(kind, material) {
     plain(() => {
-      if (!tips[kind]) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); tips[kind] = image(0, 0, 0, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, files['oil_' + SPECS[kind].file].img); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); }
-      if (!fiber) { fiber = image(0, 0, 0, true, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, files['mat-iris-canvas-1'].img); }
+      const tip = material?.tip || files['oil_' + SPECS[kind].file].img;
+      const grain = material?.paper || files['mat-iris-canvas-1'].img;
+      if (tips[kind] && tips[kind].source !== tip) { gl.deleteTexture(tips[kind]); delete tips[kind]; }
+      if (fiber && fiber.source !== grain) { gl.deleteTexture(fiber); fiber = null; }
+      if (!tips[kind]) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); tips[kind] = image(0, 0, 0, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tip); tips[kind].source = tip; gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); }
+      if (!fiber) { fiber = image(0, 0, 0, true, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, grain); fiber.source = grain; }
     });
   }
   const freeBrush = b => { for (const t of [...b.p, ...b.l, ...b.c, ...(b.s || [])]) gl.deleteTexture(t); b.f.forEach(f => gl.deleteFramebuffer(f)); if (b.sf) gl.deleteFramebuffer(b.sf); };
@@ -197,7 +201,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
         T = {}; fb = {}; W = w; H = h; sideKey = null; T.fg = image(w, h); T.ht = image(w, h, gl.R16F); T.org = image(w, h); T.out = image(w, h); T.sel = image(w, h);
         fb.cur = target(T.fg, T.ht); fb.fg = target(T.fg); fb.org = target(T.org); fb.out = target(T.out); fb.sel = target(T.sel);
       }
-      textures(opt.kind); const o = l.oil && l.oil.w === w && l.oil.h === h ? l.oil : null; if (!o) l.oil = null;
+      textures(opt.kind,opt.material); const o = l.oil && l.oil.w === w && l.oil.h === h ? l.oil : null; if (!o) l.oil = null;
       plain(() => {
         gl.bindTexture(gl.TEXTURE_2D, T.org); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, l.canvas);
         if (opt.sel) { gl.bindTexture(gl.TEXTURE_2D, T.sel); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, opt.sel); }

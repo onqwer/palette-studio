@@ -64,6 +64,7 @@ const LiveWC = (() => {
   let gl = null, ok = false, W = 0, H = 0, T = null, pr = {}, quad = null, inst = null, vaoFull = null, strip = null, mixTex = null, rndTex = null;
   let layer = null, wet = false, version = 0, clk = 0, tickN = 0, last = 0, lastDep = -1e9, spec = WC_SPECS.basic, tick = 0, shown = false;
   let segs = [], fresh = [], stamps = [], ink = [0, 0, 0], flow = 1, water = 1;
+  let studioTip, studioPaper;
   const stampTex = new Map(); let paperTex = null;
   const bbox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
 
@@ -317,7 +318,7 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     return t;
   }
   function init(sharedGl) {
-    gl = sharedGl; ok = false; T = null; W = H = 0; layer = null; wet = false; kept = []; soaked = null; damp = new WeakMap(); stampTex.clear(); paperTex = swt = swTex = swKey = null; pr = {};
+    gl = sharedGl; ok = false; T = null; W = H = 0; layer = null; wet = false; kept = []; soaked = null; damp = new WeakMap(); stampTex.clear(); studioTip = studioPaper = null; paperTex = swt = swTex = swKey = null; pr = {};
     try {
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('실수 버퍼를 지원하지 않아요');
       gl.getExtension('OES_texture_float_linear');
@@ -430,7 +431,19 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     else if (!wet) { flush(); clk += Math.max(0, Math.floor((performance.now() - last) * 0.06)); tickN = clk; }
     last = performance.now();
     if (tickN > clk || pend) paint(false);
-    spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set); held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; copies = [null, ...maps].map(m => ({ m, id: ++ids, head: true, gen }));
+    function replaceMaterial(old, src) {
+      if (old && old.source === src) return old;
+      if (old) gl.deleteTexture(old);
+      if (!src) return null;
+      const t = image(gl.RGBA8,src.width,src.height,gl.RGBA,gl.UNSIGNED_BYTE,src,gl.LINEAR);
+      t.source = src;
+      return t;
+    }
+    studioTip = replaceMaterial(studioTip,set?.material?.tip);
+    studioPaper = replaceMaterial(studioPaper,set?.material?.paper);
+    spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set);
+    if (studioTip) spec = { ...spec, type:1, stamp:'studio', spaceX:spec.type === 1 ? spec.spaceX : WC_SPECS.round.spaceX };
+    held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; copies = [null, ...maps].map(m => ({ m, id: ++ids, head: true, gen }));
     return true;
   }
 
@@ -517,7 +530,7 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     const time = u => gl.uniform1f(u.uNow, t), step = (k, P, tx, set) => { const f = k === 'TS' ? T.f.S : T.f.X; pass(pr[P], f, tx, u => { time(u); if (set) set(u); }); pull(f, T[k]); };
     const SW = swt && spec.type === 1 ? 'SWc' : 'SW', NW = swt && spec.type === 1 ? 'NEWc' : 'NEW';
     if (spec.type === 1) {
-      wipe(T.f[NW]); const tip = stampTex.get(spec.stamp);
+      wipe(T.f[NW]); const tip = studioTip || stampTex.get(spec.stamp);
       if (tip) batch(pr.stamp, T.f[NW], stamps, gl.FUNC_ADD, u => { [tip, swt ? swTex : tip].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.uniform1i(u.uTip, 0); gl.uniform1i(u.uSwt, 1); gl.uniform1i(u.uSw, swt ? 1 : 0); });
       step(SW, 'sweep', { uOld: T[SW], uNew: T[NW], uTS: T.TS, uDist: T.DI }, u => { gl.uniform1f(u.uMany, many); gl.uniform1i(u.uSw, swt ? 1 : 0); });
     } else if (swt) {
@@ -566,7 +579,7 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
 
     align(); sync(1 - T.i.V); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
-    const s = spec, common = { uRnd: rndTex, uPaper: paperTex };
+    const s = spec, common = { uRnd: rndTex, uPaper: studioPaper || paperTex };
     for (let i = 0; i < count; i++) {
       tick++; const off = [0, 1, 2, 3].map(() => Math.random());
       pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, ...common }, u => { gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });

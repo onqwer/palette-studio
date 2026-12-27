@@ -11,12 +11,12 @@ var BrushIcons = (() => {
     round: '둥근 끝', chalk: '분필', charcoal: '목탄', bristle: '붓털',
     spatter: '스패터', stipple: '점묘', sponge: '스펀지',
     rake: '갈퀴', leaf: '잎', grass: '풀', star: '반짝이',
-    orig: '파일 원본', png: '내 PNG'
+    orig: '브러시 기본', png: 'PNG 가져오기'
   };
   const TEX_LABEL = {
     none: '없음', paper: '종이', noise: '노이즈',
     canvas: '캔버스 천', dots: '점 (하프톤)',
-    orig: '파일 원본', png: '내 PNG'
+    orig: '브러시 기본', png: 'PNG 가져오기'
   };
 
   let _brush = null;
@@ -119,6 +119,7 @@ var BrushIcons = (() => {
 
   function _tipThumb(value, origCanvas) {
 
+    if (value.startsWith('saved:')) return _tipThumb('orig', BrushShelf.canvas(value));
     if (value !== 'orig' && _cache.has('tip-' + value)) return _cache.get('tip-' + value);
 
     let url = null;
@@ -157,6 +158,7 @@ var BrushIcons = (() => {
   }
 
   function _texThumb(value, origCanvas) {
+    if (value.startsWith('saved:')) return _texThumb('orig', BrushShelf.canvas(value));
     if (value !== 'orig' && _cache.has('tex-' + value)) return _cache.get('tex-' + value);
 
     let url = null;
@@ -255,7 +257,7 @@ var BrushIcons = (() => {
 
       const label = (labelMap[val] || opt.textContent).replace(' (생성)', '').replace('…', '').trim();
 
-      const capturedOrig = origCanvas;
+      const capturedOrig = _brush?._file ? (kind === 'tip' ? _brush._file.shape : _brush._file.grainTex) : origCanvas;
       const item = _makeItem(val, label, () => thumbFn(val, capturedOrig));
       item.onclick = function (e) {
         e.stopPropagation();

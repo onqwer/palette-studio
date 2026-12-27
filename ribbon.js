@@ -161,12 +161,18 @@ const Ribbon = (() => {
 
 
   const TIP = 512, WIDE = 256;
-  function tipLevel(kind, d) {
+  function tipLevel(kind, d, source) {
+    let mask;
+    if (source) {
+      const c = document.createElement('canvas'); c.width = c.height = d;
+      const x = c.getContext('2d'); x.drawImage(source,0,0,d,d);
+      mask = x.getImageData(0,0,d,d).data;
+    }
     const [b0, b1, flat] = SPECS[kind].tip, k = d / TIP, edge = b1 != null, top = kind === 'pencil' ? 1 : .5, a = edge ? max(0, 1 - mix(b0, b1, k) / (WIDE / 2 * k)) : 0, inner = edge ? 0 : b0, out = new Float32Array(d * d * 4);
     for (let j = 0; j < d; j++) {
       const y = (2 * j + 1) / d - 1, s = [0, 0, 0, 0];
       for (let i = 0; i < d; i++) {
-        const x = (2 * i + 1) / d - 1, r = min(1, flat ? pow(pow(abs(2 * x), 4) + pow(abs(y), 4), .25) : hypot(x, y)), t = max(0, ((edge ? max(0, (r - a) / (1 - a)) : r) - inner) / (1 - inner)), T = top * (1 - (3 - 2 * t) * t * t);
+        const x = (2 * i + 1) / d - 1, r = min(1, flat ? pow(pow(abs(2 * x), 4) + pow(abs(y), 4), .25) : hypot(x, y)), t = max(0, ((edge ? max(0, (r - a) / (1 - a)) : r) - inner) / (1 - inner)), T = top * (mask ? mask[(j*d+i)*4]/255 : 1 - (3 - 2 * t) * t * t);
         for (let k = 0, v = 1; k < 4; k++) { v *= T; out[(j * d + i) * 4 + k] = (s[k] + v / 2) * 2 / d; s[k] += v; }
       }
     }
@@ -218,11 +224,12 @@ void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2
 
   const CS = lib => `#version 300 es
 precision highp float; precision highp int;
-uniform sampler2D uSum, uLive, uOrg, uSel, uPaper, uLut; uniform vec3 uCol, uK, uS; uniform float uOp, uInkA; uniform int uKind, uLock, uUse, uMarker, uBlend; uniform float uSeed; uniform vec2 uMid;
+uniform sampler2D uSum, uLive, uOrg, uSel, uPaper, uLut; uniform vec3 uCol, uK, uS; uniform float uOp, uInkA; uniform int uGrain; uniform int uKind, uLock, uUse, uMarker, uBlend; uniform float uSeed; uniform vec2 uMid;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oV;
 ${lib}
 void main() {
   ivec2 p = ivec2(gl_FragCoord.xy); vec4 d = texelFetch(uOrg, p, 0), b = vec4(d.rgb * d.a, d.a), e = b; float a = 1.0 - exp(-max(0.0, texelFetch(uSum, p, 0).r + texelFetch(uLive, p, 0).r)); oC = d;
+  if (uGrain > 0) a *= clamp(2.0 * texture(uPaper,(gl_FragCoord.xy - uMid)/512.0).r,0.0,1.0);
   a *= uInkA;   // 색 불투명도: 종이 무늬 단계보다 먼저 곱한다 (셰이더 023 의 r3 = 잉크 × color, 그 뒤 paper·a·(1−a))
   if (a > 0.0) {
     if (uMarker > 0) a = clamp(a + a * (1.0 - a) * (uMarker > 1 ? 1.0 : texture(uPaper, (gl_FragCoord.xy - uMid) / 512.0).r), 0.0, 1.0);   // 종이 무늬는 '혼합'일 때만 (셰이더 023), 다른 혼합 모드는 1 (셰이더 020 의 둘째 갈래)
@@ -292,8 +299,16 @@ void main() {
       try { const r = await fetch(FILES[k]); if (!r.ok) throw new Error(`종이 질감을 읽지 못했어요 (${r.status})`); bits[k] = await createImageBitmap(await r.blob(), { premultiplyAlpha: k === 'pencil' ? 'premultiply' : 'none', colorSpaceConversion: 'none' }); } finally { delete loading[k]; }
     })();
   }
-  function resources(kind) {
-    if (!tips[kind]) { const t = tips[kind] = image(TIP, TIP, gl.RGBA16F, 10, gl.CLAMP_TO_EDGE, false); for (let l = 0, d = TIP; d; l++, d >>= 1) gl.texSubImage2D(gl.TEXTURE_2D, l, 0, 0, d, d, gl.RGBA, gl.FLOAT, tipLevel(kind, d)); gl.bindTexture(gl.TEXTURE_2D, t); }
+  function resources(kind,material) {
+    const src = material?.tip;
+    if (tips[kind] && tips[kind].source !== src) { gl.deleteTexture(tips[kind]); delete tips[kind]; }
+    if (material?.paper && paper.shared?.source !== material.paper) {
+      if (!paper.shared) paper.shared = image(512,512,gl.RGBA8,1,gl.REPEAT,false);
+      gl.bindTexture(gl.TEXTURE_2D,paper.shared);
+      gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,material.paper);
+      paper.shared.source = material.paper;
+    }
+    if (!tips[kind]) { const t = tips[kind] = image(TIP, TIP, gl.RGBA16F, 10, gl.CLAMP_TO_EDGE, false); for (let l = 0, d = TIP; d; l++, d >>= 1) gl.texSubImage2D(gl.TEXTURE_2D, l, 0, 0, d, d, gl.RGBA, gl.FLOAT, tipLevel(kind, d, src)); t.source = src; gl.bindTexture(gl.TEXTURE_2D, t); }
     const k = paperOf(kind);
     if (k && !paper[k]) {
       if (k === 'pencil') { const t = image(bits[k].width, bits[k].height, gl.RGBA8, 1, gl.REPEAT, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); paper[k] = t; }
@@ -319,7 +334,7 @@ void main() {
         }
         gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.org); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, l.canvas);
         if (opt.sel) { if (!selTex) selTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, selTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, opt.sel); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST); }
-        resources(opt.kind);
+        resources(opt.kind,opt.material);
       });
       layer = l; const s = SPECS[opt.kind], col = opt.erase ? [0, 0, 0] : opt.col; stroke = { ...opt, blend: opt.blend || (isMarker(opt.kind) ? 'pigment' : 'source-over'), s, col, km: pigment(col), maps: opt.maps || [[1, 0, 0, 1, 0, 0]], seed: Math.random() * .999 + .001 };
       restart(); done(); return !gl.isContextLost();
@@ -347,7 +362,7 @@ void main() {
   function paint(target, w, cover = 1) {
     if (!w.a.length) return; const data = new Float32Array(w.a), st = stroke, u = sp.u;
     gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.viewport(0, 0, W, H); gl.enable(gl.BLEND); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(sp.p);
-    gl.uniform2f(u.uSize, W, H); gl.uniform3f(u.uInk, st.s.a || 1, st.s.g, cover); gl.uniform1i(u.uPencil, st.kind === 'pencil' ? 1 : 0); gl.uniform2f(u.uMid, W / 2, H / 2); bind(0, tips[st.kind], u.uTip); bind(1, paper.pencil || T.org, u.uPaper);
+    gl.uniform2f(u.uSize, W, H); gl.uniform3f(u.uInk, st.s.a || 1, st.s.g, cover); gl.uniform1i(u.uPencil, st.kind === 'pencil' ? 1 : 0); gl.uniform2f(u.uMid, W / 2, H / 2); bind(0, tips[st.kind], u.uTip); bind(1, st.material?.paper ? paper.shared : paper.pencil || T.org, u.uPaper);
     gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); if (data.byteLength > vcap) { vcap = max(65536, data.byteLength * 2); gl.bufferData(gl.ARRAY_BUFFER, vcap, gl.DYNAMIC_DRAW); } gl.bufferSubData(gl.ARRAY_BUFFER, 0, data); gl.drawArrays(gl.TRIANGLES, 0, data.length / 9); gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.disable(gl.BLEND);
   }
   const area = b => { const x = clip(Math.floor(b.x0) - 1, 0, W), y = clip(Math.floor(b.y0) - 1, 0, H); return [x, y, clip(Math.ceil(b.x1) + 1, 0, W) - x, clip(Math.ceil(b.y1) + 1, 0, H) - y]; };
@@ -363,7 +378,7 @@ void main() {
     paint(F.live, live, st.point ? st.s.tap[7] : 1); st.lbox = live.b; join(dirty, live.b); st.fresh = false;
     const r = area(dirty);
     if (r[2] > 0 && r[3] > 0) {
-      const u = cp.u; gl.bindFramebuffer(gl.FRAMEBUFFER, F.res); gl.viewport(0, 0, W, H); gl.bindVertexArray(qv); gl.useProgram(cp.p); bind(0, T.sum, u.uSum); bind(1, T.live, u.uLive); bind(2, T.org, u.uOrg); bind(3, st.sel ? selTex : T.org, u.uSel); bind(4, paper.marker || T.org, u.uPaper); bind(5, lut || T.org, u.uLut);
+      const u = cp.u; gl.bindFramebuffer(gl.FRAMEBUFFER, F.res); gl.viewport(0, 0, W, H); gl.bindVertexArray(qv); gl.useProgram(cp.p); bind(0, T.sum, u.uSum); bind(1, T.live, u.uLive); bind(2, T.org, u.uOrg); bind(3, st.sel ? selTex : T.org, u.uSel); gl.uniform1i(u.uGrain,st.material?.grain ? 1 : 0); bind(4, st.material?.paper ? paper.shared : paper.marker || T.org, u.uPaper); bind(5, lut || T.org, u.uLut);
       const marker = isMarker(st.kind); gl.uniform3f(u.uCol, ...st.col); gl.uniform3f(u.uK, ...st.km.K); gl.uniform3f(u.uS, ...st.km.S); gl.uniform1f(u.uOp, st.opacity ?? 1); gl.uniform1f(u.uInkA, st.inkA ?? 1); gl.uniform1i(u.uKind, st.erase || st.blend === 'clear' ? 2 : st.mask || st.blend === 'source-over' || st.blend === 'dissolve' ? 0 : st.blend === 'pigment' ? 1 : st.blend === 'behind' ? 4 : 3); gl.uniform1i(u.uBlend, modes[st.blend] ?? 0); gl.uniform1f(u.uSeed, st.blend === 'dissolve' ? st.seed : 0); gl.uniform1i(u.uMarker, !marker ? 0 : st.erase || st.mask || st.blend === 'pigment' ? 1 : 2); gl.uniform1i(u.uLock, st.lock ? 1 : 0); gl.uniform1i(u.uUse, st.sel ? 1 : 0); gl.uniform2f(u.uMid, W / 2, H / 2);
       gl.enable(gl.SCISSOR_TEST); gl.scissor(...r); gl.drawArrays(gl.TRIANGLES, 0, 3);
     }

@@ -145,6 +145,26 @@ const VecBrush = (() => {
 
   const pads = [];
   const pad = (d, w, h) => { let c = pads[d]; if (!c || c.width !== w || c.height !== h) c = pads[d] = sheet(w, h); return c; };
+  // Keep the fill in the stroke so reopening a document does not require its source brush.
+  const tileCache = new WeakMap();
+  function tileFill(ctx,s,dx=0,dy=0) {
+    const color = s.erase ? '#000' : s.color || '#000', tile = s.tile;
+    if (!tile || typeof tile.alpha !== 'string' || tile.alpha.length !== 5464) return color;
+    let entry = tileCache.get(tile);
+    if (!entry || entry.color !== color) {
+      let alpha;
+      try { alpha = atob(tile.alpha); } catch { return color; }
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0,0,64,64);
+      const img = x.getImageData(0,0,64,64);
+      for (let i=0;i<4096;i++) img.data[4*i+3] = alpha.charCodeAt(i);
+      x.putImageData(img,0,0);
+      entry = {color,c}; tileCache.set(tile,entry);
+    }
+    const pattern = ctx.createPattern(entry.c,'repeat');
+    pattern.setTransform(new DOMMatrix().translate(dx,dy).scale((tile.size || 64)/64));
+    return pattern;
+  }
   function paint(ctx, list, H = null, depth = 0) {
     const W = ctx.canvas.width, h = ctx.canvas.height;
     for (const s of list) {
@@ -152,7 +172,7 @@ const VecBrush = (() => {
       if (bw <= 0 || bh <= 0) continue;
       const take = () => { const c = pad(depth, W, h), x = c.getContext('2d'); x.globalCompositeOperation = 'source-over'; x.clearRect(bx, by, bw, bh); return [c, x]; }, give = c => ctx.drawImage(c, bx, by, bw, bh, bx, by, bw, bh);
       const M = mul(H, s.m), op = s.erase ? 'destination-out' : s.under ? 'destination-over' : s.atop ? 'source-atop' : 'source-over'; ctx.save(); if (s.clip) ctx.clip(ringsPath(s.clip, M), 'evenodd');
-      ctx.globalCompositeOperation = op; ctx.fillStyle = s.erase ? '#000' : s.color || '#000'; if (s.o != null && !s.erase) ctx.globalAlpha *= s.o;
+      ctx.globalCompositeOperation = op; ctx.fillStyle = tileFill(ctx,s); if (s.o != null && !s.erase) ctx.globalAlpha *= s.o;
       if (s.k === 'r') ctx.fill(ringsPath(s.q, M), 'evenodd');
       else if (s.k === 'g') { const [c, x] = take(); x.save(); x.beginPath(); x.rect(bx, by, bw, bh); x.clip(); paint(x, s.list, M, depth + 1); x.restore(); give(c); }
       else if (s.ratio) {
@@ -221,6 +241,6 @@ const VecBrush = (() => {
       if (Math.hypot(this.first[0] - tx, this.first[1] - ty) < this.near) out.push({ x: tx, y: ty }); return out;
     }
   }
-  return { SPECS, Stroke, Lasso, widthOf, ends, taperLen, smoothMass, step, pathOf, draw, paint, bounds, mul, from6, at, affine, moved, cut, fade, count, pack, unpack, trace, ringsPath };
+  return { tileFill, SPECS, Stroke, Lasso, widthOf, ends, taperLen, smoothMass, step, pathOf, draw, paint, bounds, mul, from6, at, affine, moved, cut, fade, count, pack, unpack, trace, ringsPath };
 })();
 if (typeof module !== 'undefined') module.exports = VecBrush;

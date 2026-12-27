@@ -492,3 +492,10 @@ body.busy::after { content: ''; position: fixed; inset: 0; z-index: 119; }
 .menu-page .chk input[type=checkbox] { width:18px; height:18px; flex:none }
 .menu-page .btns .danger { color:#ce4343 }
 .menu-page .btns button.on { background:var(--accent-soft); color:var(--accent); border-color:var(--accent) }
+
+#bsShareTip, #bsShareTex {
+  border:1px solid var(--line); background:var(--g-ff); color:var(--accent);
+  border-radius:8px; font-size:13px; font-weight:600;
+}
+#bsShareTex:disabled { color:var(--muted); opacity:.55 }
+#vecSet select { max-width:60% }
