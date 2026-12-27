@@ -2762,7 +2762,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.1';
+const APP_VERSION = '0.1.2';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 $('btnUndo').onclick = () => history.doUndo();
 $('btnRedo').onclick = () => history.doRedo();

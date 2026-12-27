@@ -1,4 +1,4 @@
-# Palette Studio 0.1.1 · Studio 브러시 팩
+# Palette Studio 0.1.2 · Studio 브러시 팩
 
 브라우저에서 그리는 페인팅 앱입니다. 저장소 루트에서 `python -m http.server 8000 --bind 127.0.0.1`을 실행하고 http://127.0.0.1:8000 에 접속하세요. 처음 실행할 때 브러시 준비가 끝날 때까지 기다려 주세요.
 

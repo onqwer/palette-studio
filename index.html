@@ -151,24 +151,35 @@
   <h3>브러시 설정</h3>
   <div id="vecSet"></div>
   <label>간격 <input type="range" id="bsSpacing" min="0.01" max="2" step="0.01"></label>
-  <div id="bsBasic"></div>
-  <div id="bsInfl"></div>
   <label>매끄럽게 하기 <input type="range" id="bsStream" min="0" max="0.95" step="0.01"></label>
   <label>경도 <input type="range" id="bsHard" min="0" max="1" step="0.01"></label>
   <label>플로우 <input type="range" id="bsFlow" min="0.02" max="1" step="0.01"></label>
-  <label>지터 <input type="range" id="bsJitter" min="0" max="1" step="0.01"></label>
+  <div id="bsBasic"></div>
+<details class="menu-fold"><summary>필압 · 입력</summary>
   <label>압력→크기 <input type="range" id="bsPSize" min="0" max="1" step="0.01"></label>
   <label>압력→불투명 <input type="range" id="bsPOpac" min="0" max="1" step="0.01"></label>
   <div id="bsCtl"></div>
-  <div id="bsShapeDyn"></div>
-  <div id="bsScatterExt"></div>
-  <div id="bsColorDyn"></div>
-  <div id="bsMix"></div>
-  <h4>모양 · 질감</h4>
+  <div id="bsInfl"></div>
+</details>
+<details class="menu-fold"><summary>모양 · 질감</summary>
   <label>모양 <select id="bsTip"></select></label>
   <label>질감 <select id="bsTex"></select></label>
   <label>질감 깊이 <input type="range" id="bsGrainDepth" min="0" max="1" step="0.01"></label>
   <label>질감 크기 <input type="range" id="bsGrainScale" min="0.01" max="8" step="0.01"></label>
+</details>
+<details class="menu-fold"><summary>지터 · 모양 역학</summary>
+  <label>지터 <input type="range" id="bsJitter" min="0" max="1" step="0.01"></label>
+  <div id="bsShapeDyn"></div>
+</details>
+<details class="menu-fold"><summary>산포</summary>
+  <div id="bsScatterExt"></div>
+</details>
+<details class="menu-fold"><summary>색 역학</summary>
+  <div id="bsColorDyn"></div>
+</details>
+<details class="menu-fold"><summary>혼합</summary>
+  <div id="bsMix"></div>
+</details>
   <div class="row-btns"><button id="bsSaveNew">새 브러시로 저장</button><button id="bsUpdate" class="hidden">브러시 업데이트</button></div>
   <button id="bsReset">브러시 재설정 (원본값으로)</button>
   <input type="file" id="filePng" accept="image/*" hidden>
@@ -185,15 +196,26 @@
 
 <section id="panelLayers" class="panel hidden">
   <div class="row"><h3>레이어</h3><select id="lyAdjust" aria-label="조정 레이어 추가"><option value="">＋ 조정</option><option value="brightnessContrast">밝기·대비</option><option value="hueSaturation">색조·채도</option><option value="colorBalance">색 균형</option></select><button id="lyAdd">＋</button></div>
+<div class="menu-tabs" role="group" aria-label="메뉴 선택"><button type="button" aria-pressed="true" aria-controls="layerPage0">목록</button><button type="button" aria-pressed="false" aria-controls="layerPage1">속성</button><button type="button" aria-pressed="false" aria-controls="layerPage2">편집</button><button type="button" aria-pressed="false" aria-controls="layerPage3">그룹</button><button type="button" aria-pressed="false" aria-controls="layerPage4">마스크</button><button type="button" aria-pressed="false" aria-controls="layerPage5">종이</button></div>
+<div id="layerPage0" class="menu-page">
   <div id="lyMultiBar" class="btns hidden">
     <b id="lyMultiN"></b><button id="muVis">숨기기·보이기</button><button id="muGroup">그룹 만들기</button><button id="muDup">복제</button><button id="muMerge">선택 항목 병합</button><button id="muLock">잠그기</button><button id="muDel" class="danger">삭제</button><button id="muEnd">✕ 끝내기</button>
   </div>
   <div id="layerList"></div>
-  <div class="row bg-row"><span>배경 색상</span><input type="color" id="bgColor"><label class="chk"><input type="checkbox" id="bgVisible" checked>표시</label></div>
-  <div class="row bg-row"><span>종이 질감</span><select id="paperSel"></select></div>
-  <label>종이 강도 <span id="paperStrVal" class="hint"></span><input type="range" id="paperStr" min="0" max="1" step="0.01"></label>
-  <label>종이 크기 <span id="paperScaleVal" class="hint"></span><input type="range" id="paperScale" min="0.25" max="4" step="0.05"></label>
-  <h4>선택한 레이어</h4>
+</div>
+<div id="layerPage1" class="menu-page" hidden>
+  <label>불투명도 <input type="range" id="lyOpacity" min="0" max="1" step="0.01"></label>
+  <label>혼합 모드
+    <select id="lyBlend">
+      <option value="passthrough" id="lyBlendPass" hidden>통과</option><option value="source-over">표준</option><option value="darken">어둡게</option><option value="multiply">곱하기</option><option value="color-burn">색상 번</option>
+      <option value="linear-burn">선형 번</option><option value="darker-color">어두운 색상</option><option value="lighten">밝게</option><option value="screen">스크린</option>
+      <option value="color-dodge">색상 닷지</option><option value="lighter">선형 닷지</option><option value="lighter-color">밝은 색상</option><option value="overlay">오버레이</option>
+      <option value="soft-light">소프트 라이트</option><option value="hard-light">하드 라이트</option><option value="vivid-light">선명한 라이트</option><option value="linear-light">선형 라이트</option>
+      <option value="pin-light">핀 라이트</option><option value="hard-mix">하드 혼합</option><option value="difference">차이</option><option value="exclusion">제외</option>
+      <option value="subtract">빼기</option><option value="divide">나누기</option><option value="hue">색조</option><option value="saturation">채도</option>
+      <option value="color">색상</option><option value="luminosity">광도</option>
+    </select>
+  </label>
   <div id="lyAdjustControls" hidden>
     <label>밝기 <input id="lyBrightness" type="range" min="-100" max="100"></label>
     <label>대비 <input id="lyContrast" type="range" min="-100" max="100"></label>
@@ -208,18 +230,8 @@
   </div>
   <div class="row" id="lyOverlayRow"><label class="chk"><input type="checkbox" id="lyOverlayOn">색상 오버레이</label><input type="color" id="lyOverlayColor" value="#0000ff"></div>
   <label id="lyOverlayAmtRow" hidden>오버레이 강도 <input type="range" id="lyOverlayAmt" min="0" max="1" step="0.01"></label>
-  <label>불투명도 <input type="range" id="lyOpacity" min="0" max="1" step="0.01"></label>
-  <label>혼합 모드
-    <select id="lyBlend">
-      <option value="passthrough" id="lyBlendPass" hidden>통과</option><option value="source-over">표준</option><option value="darken">어둡게</option><option value="multiply">곱하기</option><option value="color-burn">색상 번</option>
-      <option value="linear-burn">선형 번</option><option value="darker-color">어두운 색상</option><option value="lighten">밝게</option><option value="screen">스크린</option>
-      <option value="color-dodge">색상 닷지</option><option value="lighter">선형 닷지</option><option value="lighter-color">밝은 색상</option><option value="overlay">오버레이</option>
-      <option value="soft-light">소프트 라이트</option><option value="hard-light">하드 라이트</option><option value="vivid-light">선명한 라이트</option><option value="linear-light">선형 라이트</option>
-      <option value="pin-light">핀 라이트</option><option value="hard-mix">하드 혼합</option><option value="difference">차이</option><option value="exclusion">제외</option>
-      <option value="subtract">빼기</option><option value="divide">나누기</option><option value="hue">색조</option><option value="saturation">채도</option>
-      <option value="color">색상</option><option value="luminosity">광도</option>
-    </select>
-  </label>
+</div>
+<div id="layerPage2" class="menu-page" hidden>
   <div class="btns">
     <button id="lyMulti">다중 선택</button><button id="lyLock">레이어 잠그기</button><button id="lyAlpha">알파 잠금</button><button id="lyClip">클리핑 마스크</button>
     <button id="lyDup">복제</button><button id="lyCopy">복사</button><button id="lyCut">잘라내기</button><button id="lyPaste">붙여넣기</button><button id="lyPasteDev">클립보드에서 붙여넣기</button><button id="lySolo">다른 레이어 숨기기</button>
@@ -228,6 +240,8 @@
     <button id="lyMerge">아래와 병합</button><button id="lyFill">색 채우기</button>
     <button id="lyRaster" hidden>텍스트 래스터화</button><button id="lyClear">지우기</button><button id="lyDel" class="danger">삭제</button>
   </div>
+</div>
+<div id="layerPage3" class="menu-page" hidden>
   <h4>그룹 <span id="grpName" class="hint"></span></h4>
   <div class="btns">
     <button id="grMake">그룹 만들기</button><button id="grJoin">아래 레이어 넣기</button>
@@ -238,6 +252,8 @@
   </div>
   <label id="grOpRow">그룹 불투명도 <input type="range" id="grOpacity" min="0" max="1" step="0.01"></label>
   <label id="grBlendRow" class="hidden">그룹 혼합 모드 <select id="grBlend"><option value="passthrough">통과 (100%에서 아래 레이어와 혼합)</option></select></label>
+</div>
+<div id="layerPage4" class="menu-page" hidden>
   <h4>레이어 마스크 <span class="hint">칠하기 = 드러내기 · 지우개 = 가리기</span></h4>
   <div class="btns">
     <label id="lyDensRow" hidden style="grid-column:1/-1">마스크 밀도 <input type="range" id="lyDens" min="0" max="1" step="0.01"></label>
@@ -247,6 +263,13 @@
     <button id="lyMaskCopy">마스크 복사</button><button id="lyMaskCut">마스크 잘라내기</button><button id="lyMaskPaste">마스크 붙여넣기</button>
     <button id="lyMaskDel" class="danger">마스크 삭제</button>
   </div>
+</div>
+<div id="layerPage5" class="menu-page" hidden>
+  <div class="row bg-row"><span>배경 색상</span><input type="color" id="bgColor"><label class="chk"><input type="checkbox" id="bgVisible" checked>표시</label></div>
+  <div class="row bg-row"><span>종이 질감</span><select id="paperSel"></select></div>
+  <label>종이 강도 <span id="paperStrVal" class="hint"></span><input type="range" id="paperStr" min="0" max="1" step="0.01"></label>
+  <label>종이 크기 <span id="paperScaleVal" class="hint"></span><input type="range" id="paperScale" min="0.25" max="4" step="0.05"></label>
+</div>
 </section>
 
 <section id="panelColor" class="panel hidden">
@@ -267,37 +290,84 @@
 </section>
 
 <section id="panelActions" class="panel hidden">
-  <h3>동작 <small id="appVer" style="font-weight:400;opacity:.6"></small></h3>
-  <div class="btns col">
-    <button id="acImport">사진 가져오기 (새 레이어)</button>
+  <h3>작업 설정 <small id="appVer" style="font-weight:400;opacity:.6"></small></h3>
+<div class="menu-tabs" role="group" aria-label="메뉴 선택"><button type="button" aria-pressed="true" aria-controls="work0">파일</button><button type="button" aria-pressed="false" aria-controls="work1">캔버스</button><button type="button" aria-pressed="false" aria-controls="work2">그리기</button><button type="button" aria-pressed="false" aria-controls="work3">설정</button></div>
+<div id="work0" class="menu-page">
+<div class="btns col">
+<div class="menu-pair">    <button id="acSave">지금 저장</button>    <button id="acImport">사진 가져오기</button></div>
+    <button id="acSaveFile">작품 파일 저장 (.palette)</button>
+    <button id="acOpenFile">파일 가져오기…</button>
+<details class="menu-fold"><summary>내보내기 · 공유</summary>
+<div class="btns col">
     <label>파일 이름 <input id="exportFile" placeholder="문서 이름"></label>
     <div class="row-btns"><button id="acToDevice">기기에 저장</button><select id="devFmt" title="저장할 형식"><option value="png">PNG</option><option value="jpg">JPG</option><option value="psd">PSD</option><option value="pdf">PDF</option></select></div>
     <button id="acExport">PNG 내보내기 / 공유</button>
     <button id="acExportPsd">PSD 내보내기 (레이어)</button>
     <div class="row-btns"><button id="acExportJpg">JPG 내보내기</button><select id="jpgQuality" title="JPG 품질"><option value="high" selected>높음</option><option value="medium">중간</option><option value="low">낮음</option></select><button id="acExportPdf">PDF 내보내기</button></div>
-    <h4>파일 · 백업</h4>
-    <p class="hint" id="localState"></p>
-    <button id="acSaveFile">작품을 파일로 저장 (.palette)</button>
-    <button id="acOpenFile">외부 파일 가져오기 (작품 · 백업 · 브러시 · 팔레트 · 글꼴 · 이미지)</button>
-    <div class="row-btns"><button id="acBackup">전체 백업</button><button id="acBackupSet">설정 · 브러시만 저장</button></div>
-    <button id="acSave">지금 저장</button>
+    <label>공유 단추의 형식 (빠른 내보내기) <select id="optQuickFmt"><option value="png">PNG</option><option value="jpg">JPG</option><option value="psd">PSD</option><option value="pdf">PDF</option></select></label>
+</div>
+</details>
+<details class="menu-fold"><summary>템플릿 · 백업</summary>
+<div class="btns col">
     <button id="acTemplate">현재 캔버스를 템플릿으로 저장</button>
-    <button id="acFlipH">보기만 좌우 뒤집기</button>
-    <h4>캔버스</h4>
+    <div class="row-btns"><button id="acBackup">전체 백업</button><button id="acBackupSet">설정 · 브러시만 저장</button></div>
+    <p class="hint" id="localState"></p>
+</div>
+</details>
+</div>
+</div>
+<div id="work1" class="menu-page" hidden>
+<div class="btns col">
+<div class="menu-pair">    <button id="acFit">화면에 맞추기</button>    <button id="acFlipH">보기 좌우 반전</button></div>
+    <button id="dcApply">캔버스 크기 바꾸기</button>
     <div class="row-btns"><button id="dcCcw">왼쪽으로 90°</button><button id="dcCw">오른쪽으로 90°</button></div>
     <div class="row-btns"><button id="dcFlipH">좌우 뒤집기</button><button id="dcFlipV">상하 뒤집기</button></div>
-    <button id="dcApply">캔버스 크기 바꾸기</button>
-    <button id="acFit">화면에 맞추기</button>
-    <label>손가락 한 개로 긋기 <select id="optFinger"><option value="none">사용 안 함 (화면 이동)</option><option value="draw">지금 도구로 그리기</option><option value="smudge">스머지</option><option value="eraser">지우개</option></select></label>
-    <label>손가락을 댄 채 펜슬 <select id="optFingerHold"><option value="none">그대로</option><option value="eraser">지우개로 전환</option><option value="smudge">스머지로 전환</option></select></label>
-    <label class="chk"><input type="checkbox" id="optTouchKey"> 화면 터치 단축키 (누르고 있는 동안 도구 동작 바꾸기)</label>
-    <label>터치 단축키로 지우기 <select id="optTouchErase"><option value="brush">브러시로 지우기</option><option value="eraser">지우개</option></select></label>
+    <label class="chk"><input type="checkbox" id="optArt">캔버스 밖 글자·벡터 숨기기</label>
+<details class="menu-fold"><summary>격자 · 원근</summary>
+<div class="btns col">
+    <label>격자
+      <select id="optGrid"><option value="off">끔</option><option value="square">정사각</option><option value="iso">등각</option><option value="p1">1점 원근</option><option value="p2">2점 원근</option><option value="p3">3점 원근</option></select>
+    </label>
+    <label class="chk" id="optAxisRow" hidden><input type="checkbox" id="optAxisSnap"> 축에 맞추기 (획을 소실점 방향으로)</label>
+    <label><span id="optGridName">격자 간격</span> <span id="optGridVal" class="hint"></span><input type="range" id="optGridSize" min="8" max="400" step="1"></label>
+    <div class="row-btns" id="gridMake"><span class="hint">원근 눈금선 만들기</span><button id="gridFromImage" class="small">이미지</button><button id="gridFromLayer" class="small">레이어</button><button id="gridFromDoc" class="small">문서</button></div>
+    <div class="row bg-row"><span>격자 색</span><input type="color" id="optGridColor"><input type="color" id="optGridColor2" aria-label="두 번째 소실점 색"><input type="color" id="optGridColor3" aria-label="세 번째 소실점 색"><label>불투명도 <input type="range" id="optGridAlpha" min="0.05" max="1" step="0.05"></label></div>
+</div>
+</details>
+</div>
+</div>
+<div id="work2" class="menu-page" hidden>
+<div class="btns col">
+    <label>대칭 그리기
+      <select id="optSym"><option value="off">끔</option><option value="v">좌우</option><option value="h">상하</option><option value="quad">4분할 (2축)</option><option value="m3">3축</option><option value="m4">4축</option><option value="m5">5축</option><option value="m6">6축</option><option value="r2">회전 2 (세로)</option><option value="r2h">회전 2 (가로)</option><option value="r3">회전 3</option><option value="r4">회전 4</option><option value="r5">회전 5</option><option value="r6">회전 6</option><option value="diag">대각선</option></select>
+    </label>
+    <label>변형 회전 스냅
+      <select id="optSnapRot"><option value="0">끔</option><option value="30">30°</option><option value="45">45°</option><option value="90">90°</option></select>
+    </label>
+    <label class="chk"><input type="checkbox" id="optSnapGuide"> 정렬 안내선 (문서 가운데에 붙기)</label>
     <label class="chk"><input type="checkbox" id="optQuickShape" checked>퀵셰이프 (선 끝에서 멈추기)</label>
+<details class="menu-fold"><summary>수채화</summary>
+<div class="btns col">
     <label>수채 물의 양 <span id="optWaterVal">100%</span><input type="range" id="optWater" min="0" max="100" step="1" value="100"></label>
     <button id="acDryWater">수채 물감 말리기</button>
+</div>
+</details>
+<details class="menu-fold"><summary>유화</summary>
+<div class="btns col">
     <label>유화 페인트 혼합 <span id="optOilMixVal">50%</span><input type="range" id="optOilMix" min="0" max="100" step="1" value="50"></label>
     <label>유화 품질 <select id="optOilQual"><option value="0">양호</option><option value="1">개선</option><option value="2">최고</option></select></label>
     <label>유화 캔버스 질감 <select id="optOilFiber"><option value="1">캔버스</option><option value="0">없음</option></select></label>
+</div>
+</details>
+</div>
+</div>
+<div id="work3" class="menu-page" hidden>
+<div class="btns col">
+    <label>테마 <select id="optTheme"><option value="system">시스템 설정 사용</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
+    <label>도구 막대 위치 <select id="optToolSide"><option value="left">왼쪽</option><option value="right">오른쪽</option></select></label>
+    <label>브러시 미리보기 <select id="optBrushPreview"><option value="0">끔</option><option value="1">브러시 스탬프</option><option value="2">십자선</option></select></label>
+<details class="menu-fold"><summary>Apple Pencil · 필압</summary>
+<div class="btns col">
     <label>압력 곡선 <input type="range" id="optCurve" min="0.3" max="3" step="0.05"></label>
     <label>필압 감도 곡선 <select id="optAtelierSens">
       <option value="6">아이패드 (기본값)</option>
@@ -307,37 +377,33 @@
       <option value="c" hidden>직접 고친 곡선</option>
     </select></label>
     <button id="optPCurve">필압 곡선 편집…</button>
-    <label>테마 <select id="optTheme"><option value="system">시스템 설정 사용</option><option value="light">밝게</option><option value="dark">어둡게</option></select></label>
-    <label>도구 막대 위치 <select id="optToolSide"><option value="left">왼쪽</option><option value="right">오른쪽</option></select></label>
+    <label>손바닥 판정 크기 <span id="optPalmVal" class="hint"></span><input type="range" id="optPalm" min="30" max="160" step="2"></label>
+</div>
+</details>
+<details class="menu-fold"><summary>터치 · 제스처</summary>
+<div class="btns col">
+    <label>손가락 한 개로 긋기 <select id="optFinger"><option value="none">사용 안 함 (화면 이동)</option><option value="draw">지금 도구로 그리기</option><option value="smudge">스머지</option><option value="eraser">지우개</option></select></label>
+    <label>손가락을 댄 채 펜슬 <select id="optFingerHold"><option value="none">그대로</option><option value="eraser">지우개로 전환</option><option value="smudge">스머지로 전환</option></select></label>
+    <label class="chk"><input type="checkbox" id="optTouchKey"> 터치 단축키 사용</label>
+    <label>터치 단축키로 지우기 <select id="optTouchErase"><option value="brush">브러시로 지우기</option><option value="eraser">지우개</option></select></label>
     <label class="chk"><input type="checkbox" id="optTapUndo" checked>두 손가락·세 손가락 탭으로 실행 취소·다시 실행</label>
     <label class="chk"><input type="checkbox" id="optHoldPick" checked>길게 눌러 스포이트</label>
     <label id="optHoldRow">길게 누르는 시간 <span id="optHoldVal" class="hint"></span><input type="range" id="optHold" min="0.1" max="1.5" step="0.1"></label>
-    <label>공유 단추의 형식 (빠른 내보내기) <select id="optQuickFmt"><option value="png">PNG</option><option value="jpg">JPG</option><option value="psd">PSD</option><option value="pdf">PDF</option></select></label>
-    <label>손바닥 판정 크기 <span id="optPalmVal" class="hint"></span><input type="range" id="optPalm" min="30" max="160" step="2"></label>
+  <p class="hint">제스처: 두 손가락 = 확대/회전/이동, 두 손가락 탭 = 실행 취소, 세 손가락 탭 = 다시 실행, 길게 누르기 = 스포이드, 핀치를 빠르게 = 화면 맞춤</p>
+</div>
+</details>
+<details class="menu-fold"><summary>입력 표시 · 기록</summary>
+<div class="btns col">
     <label class="chk"><input type="checkbox" id="optShowInput">입력 표시 (펜슬 · 손가락 · 손바닥 구분 보기)</label>
-    <label class="chk"><input type="checkbox" id="optArt">아트보드 미리보기 (캔버스 밖 글자·벡터 가리기)</label>
-    <label>브러시 미리보기 <select id="optBrushPreview"><option value="0">끔</option><option value="1">브러시 스탬프</option><option value="2">십자선</option></select></label>
-    <label class="chk"><input type="checkbox" id="optPenLog">신호 기록 (시험용, 켠 동안 그은 획)</label>
+    <label class="chk"><input type="checkbox" id="optPenLog">펜 입력 기록</label>
     <div id="penLogBox" class="btns col hidden">
       <pre id="penLogText" style="white-space:pre-wrap;font-size:11px;line-height:1.45;margin:0;max-height:220px;overflow:auto;user-select:text;-webkit-user-select:text"></pre>
       <div class="row-btns"><button id="penLogShare">기록 공유 / 저장</button><button id="penLogCopy">요약 복사</button><button id="penLogClear">비우기</button></div>
     </div>
-    <label>대칭 그리기
-      <select id="optSym"><option value="off">끔</option><option value="v">좌우</option><option value="h">상하</option><option value="quad">4분할 (2축)</option><option value="m3">3축</option><option value="m4">4축</option><option value="m5">5축</option><option value="m6">6축</option><option value="r2">회전 2 (세로)</option><option value="r2h">회전 2 (가로)</option><option value="r3">회전 3</option><option value="r4">회전 4</option><option value="r5">회전 5</option><option value="r6">회전 6</option><option value="diag">대각선</option></select>
-    </label>
-    <label>변형 회전 스냅
-      <select id="optSnapRot"><option value="0">끔</option><option value="30">30°</option><option value="45">45°</option><option value="90">90°</option></select>
-    </label>
-    <label class="chk"><input type="checkbox" id="optSnapGuide"> 정렬 안내선 (문서 가운데에 붙기)</label>
-    <label>격자
-      <select id="optGrid"><option value="off">끔</option><option value="square">정사각</option><option value="iso">등각</option><option value="p1">1점 원근</option><option value="p2">2점 원근</option><option value="p3">3점 원근</option></select>
-    </label>
-    <label class="chk" id="optAxisRow" hidden><input type="checkbox" id="optAxisSnap"> 축에 맞추기 (획을 소실점 방향으로)</label>
-    <label><span id="optGridName">격자 간격</span> <span id="optGridVal" class="hint"></span><input type="range" id="optGridSize" min="8" max="400" step="1"></label>
-    <div class="row-btns" id="gridMake"><span class="hint">원근 눈금선 만들기</span><button id="gridFromImage" class="small">이미지</button><button id="gridFromLayer" class="small">레이어</button><button id="gridFromDoc" class="small">문서</button></div>
-    <div class="row bg-row"><span>격자 색</span><input type="color" id="optGridColor"><input type="color" id="optGridColor2" aria-label="두 번째 소실점 색"><input type="color" id="optGridColor3" aria-label="세 번째 소실점 색"><label>불투명도 <input type="range" id="optGridAlpha" min="0.05" max="1" step="0.05"></label></div>
-  </div>
-  <p class="hint">제스처: 두 손가락 = 확대/회전/이동, 두 손가락 탭 = 실행 취소, 세 손가락 탭 = 다시 실행, 길게 누르기 = 스포이드, 핀치를 빠르게 = 화면 맞춤</p>
+</div>
+</details>
+</div>
+</div>
   <input type="file" id="fileImport" accept="image/*" hidden>
   <input type="file" id="filePersp" accept="image/*" hidden>
 </section>

@@ -434,3 +434,61 @@ body.busy::after { content: ''; position: fixed; inset: 0; z-index: 119; }
 #restoreBox h3, #saveReady h3 { margin: 0; }
 #restoreBox .chk { min-height: 34px; display: flex; align-items: center; gap: 6px; }
 #restoreBox button.primary, #saveReady button.primary { background: #1473e6; color: #ffffff; }
+
+:is(#panelActions,#panelLayers,#panelBrushSet) {
+  width:min(342px, calc(100vw - var(--rail) - var(--safe-l) - var(--safe-r) - 20px));
+  padding:12px; border-radius:14px; overscroll-behavior:contain;
+  max-height:calc(100% - var(--hdr) - var(--safe-t) - env(safe-area-inset-bottom) - 22px);
+}
+#panelActions h3 { display:flex; align-items:center; justify-content:space-between; margin:4px 4px 6px }
+#appVer { font-size:11px }
+.menu-tabs {
+  display:flex; position:sticky; top:-12px; z-index:3; padding:4px;
+  border-radius:10px; background:var(--panel2); box-shadow:0 0 0 5px var(--panel);
+  border:1px solid var(--line); margin:8px 0 10px;
+}
+.menu-tabs button {
+  flex:1; min-width:0; min-height:38px; font-size:13px; font-weight:600; padding:0;
+  color:var(--muted); white-space:nowrap;
+}
+.menu-tabs button[aria-pressed=true] { background:var(--g-ff); color:var(--accent); box-shadow:0 1px 4px #0002 }
+.menu-pair { display:grid; grid-template-columns:1fr 1fr; gap:6px }
+#panelActions .btns button, #panelLayers .btns button {
+  text-align:center; min-height:42px; border-radius:9px; padding:6px 8px; word-break:keep-all;
+}
+#panelActions #acSave { color:#fff; background:var(--accent); border-color:transparent; font-weight:600 }
+.menu-page .btns { margin:0; grid-template-columns:repeat(2,minmax(0,1fr)) }
+.menu-page .btns.col { grid-template-columns:minmax(0,1fr) }
+.menu-page .row-btns, .menu-page .bg-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center }
+.menu-page .row-btns > button { flex:1 1 auto }
+.menu-page label, #panelBrushSet label { min-height:40px; margin:1px 0; word-break:keep-all }
+.menu-page select, .menu-page input, #panelBrushSet select { max-width:61%; min-width:0 }
+.menu-page input[type=range], #panelBrushSet input[type=range] { min-width:48px; flex-shrink:1 }
+.menu-page label.chk { justify-content:flex-start }
+.menu-fold { border-top:1px solid var(--line); margin-top:3px }
+.menu-fold summary {
+  display:flex; align-items:center; justify-content:space-between; cursor:pointer;
+  min-height:45px; padding:0 5px; font-weight:600; font-size:14px; list-style:none;
+}
+.menu-fold summary::-webkit-details-marker { display:none }
+.menu-fold summary::after {
+  content:""; width:6px; height:6px; margin-right:5px; border:solid var(--muted);
+  border-width:0 1.6px 1.6px 0; transform:rotate(-45deg);
+}
+.menu-fold[open] summary { color:var(--accent) }
+.menu-fold[open] summary::after { transform:rotate(45deg) }
+.menu-fold[open] { padding-bottom:8px }
+#panelBrushSet .menu-fold:not(:has(label:not(.hidden),button,select)) { display:none }
+#panelBrushSet .menu-fold > :is(#bsMix,#bsScatterExt,#bsColorDyn,#bsShapeDyn) > h4:first-child { display:none }
+#panelBrushSet > .row-btns { margin-top:10px; display:flex; gap:6px }
+#panelBrushSet > .row-btns button, #bsReset { flex:1; border-radius:9px; font-size:13px }
+#bsReset { width:100%; color:var(--muted) }
+
+#exportFile {
+  min-height:38px; padding:6px 10px; border:1px solid var(--line); border-radius:8px;
+  background:var(--g-ff); color:var(--text); font:inherit;
+}
+.menu-page select, #panelBrushSet select { min-height:36px; border-radius:8px }
+.menu-page .chk input[type=checkbox] { width:18px; height:18px; flex:none }
+.menu-page .btns .danger { color:#ce4343 }
+.menu-page .btns button.on { background:var(--accent-soft); color:var(--accent); border-color:var(--accent) }

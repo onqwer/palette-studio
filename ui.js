@@ -110,9 +110,42 @@
 
   const thumbs = $('layerThumbs');
   $('btnLayers').onclick = () => { const on = thumbs.classList.toggle('hidden'); $('btnLayers').classList.toggle('on', !on); };
-  $('btnLayerProps').onclick = () => togglePanel('panelLayers');
-  $('rlMore').onclick = () => togglePanel('panelLayers');
-  $('btnPaper').onclick = () => { togglePanel('panelLayers'); const el = $('paperSel'); el && el.scrollIntoView({ block: 'center' }); };
+  function showMenuPage(button) {
+    const panel = button.closest('.panel');
+    for (const tab of panel.querySelectorAll('.menu-tabs button')) {
+      tab.setAttribute('aria-pressed', String(tab === button));
+      $(tab.getAttribute('aria-controls')).hidden = tab !== button;
+    }
+    panel.scrollTop = 0;
+  }
+  for (const tab of document.querySelectorAll('.menu-tabs button')) {
+    tab.onclick = () => showMenuPage(tab);
+  }
+  function layerMenu(page) {
+    const tab = document.querySelector('[aria-controls="layerPage' + page + '"]');
+    if ($('panelLayers').classList.contains('hidden') || tab.getAttribute('aria-pressed') === 'true') {
+      togglePanel('panelLayers');
+    }
+    showMenuPage(tab);
+  }
+  $('btnLayerProps').onclick = () => layerMenu(1);
+  $('rlMore').onclick = () => layerMenu(2);
+  $('btnPaper').onclick = () => layerMenu(5);
+  for (const panel of document.querySelectorAll('#panelActions, #panelBrushSet')) {
+    panel.addEventListener('toggle', e => {
+      const fold = e.target;
+      if (!fold.matches('details.menu-fold[open]')) return;
+      for (const other of panel.querySelectorAll('details.menu-fold[open]')) {
+        if (other !== fold && other.parentNode === fold.parentNode) other.open = false;
+      }
+      requestAnimationFrame(() => {
+        if (!fold.open || !fold.offsetHeight) return;
+        const top = fold.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+        const head = panel.querySelector('.menu-tabs')?.offsetHeight || 0;
+        panel.scrollTop += Math.min(top - head - 6, Math.max(0, top + fold.offsetHeight - panel.clientHeight + 10));
+      });
+    }, true);
+  }
 
   {
     const b = $('rlAdd'), pop = $('addPop'); let T = 0, long = false; const hide = () => pop.classList.add('hidden');
@@ -220,7 +253,14 @@
   };
   $('grMake').onclick = () => Groups.make();
   $('grLock').onclick = () => { const G = groupOf(activeLayer()); if (!G) return; const v = !G.locked; Groups.set('locked', v, v ? '그룹 잠금' : '그룹 잠금 해제'); toast(v ? '레이어 그룹 잠김' : '레이어 그룹 잠금 해제됨'); };
-  $('lyMulti').onclick = () => { if (Multi.set) Multi.end(); else Multi.start(); };
+  $('lyMulti').onclick = () => {
+    if (Multi.set) return Multi.end();
+    Multi.start();
+    if (Multi.set) showMenuPage(document.querySelector('[aria-controls="layerPage0"]'));
+  };
+  $('lyAdjust').addEventListener('change', () => {
+    if (activeLayer()?.adjustment) showMenuPage(document.querySelector('[aria-controls="layerPage1"]'));
+  });
   $('muEnd').onclick = () => Multi.end(); $('muVis').onclick = () => Multi.flag('visible', '레이어 표시'); $('muLock').onclick = () => Multi.flag('locked', '레이어 잠금');
   $('muGroup').onclick = () => Multi.group(); $('muDup').onclick = () => Multi.duplicate(); $('muMerge').onclick = () => Multi.merge(); $('muDel').onclick = () => Multi.remove();
   for (const option of $('lyBlend').options) $('grBlend').add(option.cloneNode(true));
