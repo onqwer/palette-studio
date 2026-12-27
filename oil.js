@@ -1,0 +1,307 @@
+'use strict';
+
+const Oil = (() => {
+
+  const spec = (name, file, runout, smooth, thick, split, tilt, remap, sizeP) => Object.freeze({ name, file, runout, smooth, thick, split, tilt, remap, sizeP });
+  const SPECS = Object.freeze({
+    flat: spec('유화 플랫', 'flat', 0.3, [0.8, 1], [0.2, 1], 0.6, 0.6, [0.035, 0.5], 0.5),
+    round: spec('유화 라운드', 'round', 0.275, [0.55, 0.91], [0.2, 0.8], 0.6, 0.6, [0.04, 0.5], 0.3),
+    filbert: spec('유화 필버트', 'filbert', 0.28, [0.5, 0.54], [0.2, 0.4], 0.5, 0.425, [0.06, 0.25], 0.5),
+    detail: spec('유화 디테일', 'detail', 0.45, [0.55, 0.9], [0.2, 1], 0.6, 0.6, [0.032, 0.5], 0.975),
+    glaze: spec('유화 글레이즈', 'glaze', 0.25, [0.68, 0.9], [0.2, 1], 0.7, 0.6, [0.03, 0.5], 0.5),
+    chunky: spec('유화 청키', 'blocky', 0.1, [0.61, 1], [0.2, 1], 0.6, 0.85, [0, 0.5], 0.2),
+    short: spec('유화 숏', 'slab', 0.1, [0.55, 0.88], [0.2, 0.95], 0.6, 0.85, [0, 0.5], 0.2),
+  });
+  const N = 10, P = 512, SIZE = 130, FLOW = 0.449, MIX = 0.5;
+
+  const RAD = Math.PI / 180, UNIT = [1, 1];
+  const TILT = { mode: 0, first: UNIT, domain: [35 * RAD, 20 * RAD], output: [1, 2], limit: 3.4028234663852886e38 };
+  const FLOW_CURVE = Object.freeze({ ...TILT, second: [0, 2] });
+
+  function pose(kind, size, p, pen, altDeg, az, v = 0, R = null) {
+    const s = SPECS[kind], q = evaluateOilPoint([size, pen || R ? p : 1, pen ? v : -1, altDeg == null ? Math.PI / 2 : altDeg * RAD, altDeg == null || az == null ? 100 : az], 0,
+      R ? { width: { ...TILT, first: R.W.slice(0, 2), second: R.W.slice(2) }, flow: { ...TILT, first: R.F.slice(0, 2), second: R.F.slice(2) }, angle: 0 }
+        : { width: { ...TILT, second: [1 - s.sizeP, 1] }, flow: FLOW_CURVE, angle: 0 });
+    return { size: q[0], press: Math.pow(Math.min(1, Math.max(s.remap[0], q[1])), s.remap[1]), alt: q[2], az: q[3] };
+  }
+
+  const spacing = (size, quality = 0) => stampOilStrokeSpacing({ size, curveIndex: quality }).spacingRatio;
+
+  const FULL = `#version 300 es
+void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+  const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+`;
+
+  const MIXF = `
+uniform vec4 uM[48];
+float sat(float x) { return clamp(x, 0.0, 1.0); }
+float sm(float x) { return x * x * (3.0 - 2.0 * x); }
+float dens(float a) { return -log2(max(1.0 - 0.9816843867301941 * a, 1e-6)) * 0.6931471805599453; }
+vec3 pigment(vec3 a, vec3 b) {
+  vec4 rg = vec4((1.0 - a.x) * (1.0 - a.y), a.x * (1.0 - a.y), (1.0 - a.x) * a.y, a.x * a.y), rh = vec4((1.0 - b.x) * (1.0 - b.y), b.x * (1.0 - b.y), (1.0 - b.x) * b.y, b.x * b.y);
+  vec4 b0 = rh * (1.0 - b.z), b1 = rh * b.z; vec3 o;
+  for (int c = 0; c < 3; c++) { float s = 0.0; for (int i = 0; i < 8; i++) s += rg[i & 3] * (i < 4 ? 1.0 - a.z : a.z) * (dot(uM[c * 16 + i], b0) + dot(uM[c * 16 + 8 + i], b1)); o[c] = s; }
+  return o;
+}
+// a = 깔린 색, b = 얹는 색, k = 얹는 물감의 몫
+vec3 mixRGB(vec3 a, vec3 b, float k) {
+  vec3 m = pigment(a, b), hi = dot(b, b) < dot(a, a) ? a : b, lo = dot(b, b) < dot(a, a) ? b : a, r = dot(hi, lo) / (dot(hi, hi) + 1e-4) * hi - lo;
+  float s = sat(1.05 - 2.0 * dot(r, r)); s *= s; s *= s; m = m * (1.0 - s) + 0.5 * s * (a + b);
+  return k > 0.5 ? b * (2.0 * k - 1.0) + m * (2.0 - 2.0 * k) : a * (1.0 - 2.0 * k) + m * 2.0 * k;
+}
+vec4 q8(vec3 c, float a) { return vec4(roundEven(clamp(c, 0.0, 1.0) * 255.0), min(255.0, roundEven(a * 259.75762939453125))) / 255.0; }
+`;
+  const STAMP = HEAD + `
+uniform sampler2D uFg, uHt, uPick, uLoad, uBase, uTip, uFib;
+uniform ivec2 uO, uDoc; uniform vec2 uC, uSm; uniform vec3 uRot;   // uRot = 회전 cos·sin, 뒤집기
+uniform float uS, uPress, uSplit, uTilt, uAlt, uAz, uBrush, uThick; uniform int uLock;
+layout(location=0) out vec4 oC; layout(location=1) out vec4 oH;` + MIXF + `
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy), d = q + uO; bool on = all(greaterThanEqual(d, ivec2(0))) && all(lessThan(d, uDoc));
+  vec4 F = on ? texelFetch(uFg, d, 0) : vec4(0.0); float cA = on ? texelFetch(uHt, d, 0).r : 0.0; oC = F; oH = vec4(cA);
+  vec2 v = (vec2(d) + 0.5 - uC) / uS + 0.5; if (!on || any(lessThan(v, vec2(0.0))) || any(greaterThanEqual(v, vec2(1.0)))) return;
+  // 팁 좌표: 기울기로 늘린 뒤 펜이 기운 방향으로 돌린다
+  vec2 p = v - 0.5; float e = 1.570796 - uAlt;
+  if (uTilt > 1e-4 && e * e > 1e-4) {
+    float c = cos(uAz), s = sin(uAz), A = 1.0 + 0.7 * uTilt, B = 1.0 + 1.25 * uTilt * (1.0 - max(sin(uAlt), 0.2));
+    vec2 t = vec2(c * p.x - s * p.y, c * p.y + s * p.x) * vec2(A / B, A); p = vec2(c * t.x + s * t.y, c * t.y - s * t.x);
+  }
+  vec2 uv = vec2((uRot.x * p.x - uRot.y * p.y) * uRot.z, uRot.x * p.y + uRot.y * p.x) + 0.5;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
+  vec3 t = textureLod(uTip, uv, 0.0).rgb; float h = mix(mix(t.r, t.b, uSplit), t.g, uSm.x); if (h == 0.0) return;
+  // 붓에 있는 물감: 원래 물감에 묻어 온 물감을 섞은 색과 양
+  ivec2 b = ivec2(v * ${P}.0); vec4 K = texelFetch(uPick, b, 0); vec3 L = texelFetch(uLoad, b, 0).xyz;
+  float ld = L.z * uBrush, x = L.y - ld, res = x > 0.0 ? ld + x * sat(x) : ld; vec4 ink = mix(texelFetch(uBase, b, 0), K, sat(L.x));
+  // 붓 끝과 캔버스 사이의 틈, 캔버스 결, 앞서 쌓인 두께로 내려놓는 양을 정한다
+  float gap = 1.5 - uPress - h; if (gap < 0.1) { float y = 0.1 - gap; gap = 0.1 - y / (1.0 + 3.0 * y * y); } gap = max(gap, 0.0);
+  float fib = 0.25 * (uSm.y > 0.0 ? textureLod(uFib, (vec2(d) + 0.5) / 500.0, 0.0).r : 0.5), T = gap - 0.5 * h * sm(sat(uPress * 3.3333333));   // useFiberBump 0 이면 0.5 고정 (셰이더 122)
+  float relief = (1.0 - sm(sat(cA * 4.0))) * fib + 0.15 * h * cA * res, dep = sat(uThick * res * (relief - T)), w = dep * sm(sat(10.0 * cA));
+  // 색
+  float ac = uLock > 0 ? (F.a > 0.0 ? 1.0 : 0.0) : F.a, base = 0.2 * ac + cA, dn = w * dens(ink.a), D = dens(ac) * base + dn;
+  vec4 o = q8(mixRGB(F.rgb, ink.rgb, dn / (D + 1e-6)), 1.0 - exp2(-1.442695 * D / (w + base + 1e-6)));
+  oC = vec4(o.rgb, uLock > 0 ? F.a : max(o.a, F.a));
+  // 두께
+  float sum = dep + cA, r = length(uv - 0.5), cen = 0.7 * (1.0 - sm(sat(4.0 * r - 1.0))), tgt = sum - cen * max(0.0, sum - gap);
+  oH = vec4(clamp(mix(cA, tgt, h * dep / (sum + 1e-6)), 0.0, 1.0));
+}`;
+  const PICK = HEAD + `
+uniform sampler2D uFg, uHt, uPick, uLoad, uBase; uniform ivec2 uDoc; uniform vec2 uC; uniform float uS, uPress, uRate, uRunout, uBrush; uniform int uLock;
+layout(location=0) out vec4 oP; layout(location=1) out vec4 oL; layout(location=2) out vec4 oB;` + MIXF + `
+void main() {
+  ivec2 q = ivec2(gl_FragCoord.xy), d = ivec2(floor((gl_FragCoord.xy / ${P}.0 - 0.5) * uS + uC)); bool on = all(greaterThanEqual(d, ivec2(0))) && all(lessThan(d, uDoc));
+  vec4 K = texelFetch(uPick, q, 0), B = texelFetch(uBase, q, 0), F = on ? texelFetch(uFg, d, 0) : vec4(0.0); vec3 L = texelFetch(uLoad, q, 0).xyz; float cA = on ? texelFetch(uHt, d, 0).r : 0.0;
+  float ac = uLock > 0 ? (F.a > 0.0 ? 1.0 : 0.0) : F.a, av = sat(ac * (cA + 0.2)), st = min(sqrt(uPress), 1.0);
+  float w = (av < 0.1 ? 10.0 * av * av : 0.9 * sqrt((av - 0.1) * 1.111111) + 0.1) * st * uRate;
+  // 통(L.z)이 덜 찬 붓은 캔버스의 물감이 통부터 채운다: 마른 붓은 빈 통으로 시작한다. 가득 찬 뒤에는 '묻어 온 물감'이 바뀐다 (셰이더 124 의 두 갈래)
+  if (L.z < 1.0) {
+    if (w > 1e-4 && ac > 1e-4) { float dn = w * dens(ac), D = dens(B.a) * L.z + dn; B = q8(mixRGB(B.rgb, F.rgb, dn / (D + 1e-6)), 1.0 - exp2(-1.442695 * D / (L.z + w + 1e-6))); L.z += w; }
+    L.xy = vec2(0.0);
+  } else if (w > 1e-4 && ac > 1e-4) {
+    float dn = w * dens(ac), D = dens(K.a) * L.x + dn;
+    vec4 o = q8(mixRGB(K.rgb, F.rgb, dn / (D + 1e-6)), 1.0 - exp2(-1.442695 * D / (L.x + w + 1e-6)));
+    if (o.a < B.a) o.a += 0.2 * B.a * (B.a - o.a);
+    K = o; L.x = sat(L.x - 0.05 * uRunout * uRate) + w; L.y += 0.2 * st * sqrt(av); if (L.y > uBrush) L.y = 0.5 * (L.y + uBrush);
+  }
+  oP = K; oL = vec4(clamp(L, 0.0, 1.0), 1.0); oB = B;
+}`;
+
+  const LIT = `
+vec4 lit(vec4 F, float l, float r, float u, float d, float h) {
+  vec3 a = F.rgb, n = normalize(vec3(-0.5 * (r - l), 0.5 * (d - u), 0.4)), dir = normalize(vec3(0.3, -0.3, 0.9)), c = a * 0.9; float nl = max(dot(dir, n), 0.0);
+  if (nl > 0.0) {
+    vec3 f0 = a * 0.8 + 0.18, H = normalize(dir + vec3(0.0, 0.0, 1.0)); float vh = max(H.z, 0.0), nh = max(dot(n, H), 0.0), nv = max(n.z, 0.0);
+    float g = nh * nh * (0.0625 - 1.0) + 1.0, D = 0.0625 / (g * g * 3.141593), k = 1.75 * 1.75 * 0.125, G = nl / (nl * (1.0 - k) + k) * nv / (nv * (1.0 - k) + k);
+    vec3 f = f0 + (1.0 - f0) * exp2(vh * (-5.55473 * vh - 6.98316)); float m = max(f.x, max(f.y, f.z));
+    float s = D * G / (4.0 * nl * nv + 1e-6) + (m > 0.3 ? -0.4 : -(m * 2.666667 - 0.4)); c += (f * s + 0.2 * a * 0.31831) * nl * 0.5;
+  }
+  float w = clamp(h * 100.0, 0.0, 1.0); w = w * w * (3.0 - 2.0 * w); return vec4(clamp(a + w * (c - a), 0.0, 1.0), F.a);
+}
+`;
+  const at = (n, x, y) => `texelFetch(${n}, clamp(p + ivec2(${x}, ${y}), ivec2(0), uDoc - 1), 0)`;
+  const litOf = (c, h) => `lit(texelFetch(${c}, p, 0), ${h(-1, 0)}, ${h(1, 0)}, ${h(0, -1)}, ${h(0, 1)}, ${h(0, 0)})`;
+
+  const SHOW = HEAD + 'uniform sampler2D uFg, uHt, uOrg, uSel; uniform ivec2 uDoc, uO; uniform int uUse, uPre; out vec4 o;' + LIT + `
+void main() { ivec2 p = ivec2(gl_FragCoord.xy) + uO; vec4 a = ${litOf('uFg', (x, y) => at('uHt', x, y) + '.r')}; if (uPre == 0) { o = a; return; }
+  vec4 b = texelFetch(uOrg, p, 0); a.rgb *= a.a; b.rgb *= b.a; o = uUse > 0 ? mix(b, a, texelFetch(uSel, p, 0).a) : a; }`;
+
+  const hx = (x, y) => `ht(${at('uSh', x, y)})`;
+  const START = HEAD + 'uniform sampler2D uOrg, uSc, uSh; uniform ivec2 uDoc; uniform int uHas; layout(location=0) out vec4 oC; layout(location=1) out vec4 oH;\nfloat ht(vec4 v) { return (v.r + v.g * 256.0) * 255.0 / 65535.0; }' + LIT + `
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 o = texelFetch(uOrg, p, 0); oC = o; oH = vec4(0.0); if (uHas == 0) return;
+  vec4 a = ${litOf('uSc', hx)}; if (abs(a.a - o.a) < 1.5 / 255.0 && all(lessThan(abs(a.rgb - o.rgb) * o.a, vec3(2.5 / 255.0)))) { oC = texelFetch(uSc, p, 0); oH = vec4(${hx(0, 0)}); } }`;
+  const PACK = HEAD + `uniform sampler2D uHt; uniform ivec2 uO; out vec4 o;
+void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO, 0).r, 0.0, 1.0) * 65535.0 + 0.5), hi = floor(v / 256.0); o = vec4(v - hi * 256.0, hi, 0.0, 255.0) / 255.0; }`;
+
+  let gl = null, ok = false, pr = {}, vao = null, W = 0, H = 0, T = {}, fb = {}, S = 0, cell = null;
+  let layer = null, sel = false, lock = false, sp = null, fx = {}, queue = [], fresh = true, brushes = [], tips = {}, fiber = null, M = null, sideKey = null;
+  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, hit = { ...box };
+  const wide = (b, x0, y0, x1, y1) => { b.x0 = Math.min(b.x0, x0); b.y0 = Math.min(b.y0, y0); b.x1 = Math.max(b.x1, x1); b.y1 = Math.max(b.y1, y1); }, none = b => { b.x0 = b.y0 = Infinity; b.x1 = b.y1 = -Infinity; };
+  function link(src) {
+    const mk = (t, s) => { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(h)); return h; };
+    const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, FULL)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, src)); gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(gl.getProgramInfoLog(p));
+    const u = {}; for (const m of src.matchAll(/uniform\s+\w+\s+([^;]+);/g)) for (const n of m[1].split(',')) { const k = n.trim().replace(/\[.*/, ''); u[k] = gl.getUniformLocation(p, k); }
+    return { p, u };
+  }
+  function image(w, h, fmt = gl.RGBA8, linear = false, wrap = gl.CLAMP_TO_EDGE) {
+    gl.activeTexture(gl.TEXTURE0); const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); if (fmt) gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, linear ? gl.LINEAR : gl.NEAREST);
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, wrap); return t;
+  }
+  function target(...tex) {
+    const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); tex.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0)); gl.drawBuffers(tex.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+    const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER); if (st !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) { gl.deleteFramebuffer(f); throw new Error('유화 버퍼를 만들 수 없어요: 0x' + st.toString(16)); } return f;
+  }
+  const bind = (u, t, loc) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, u); };
+  const done = () => { gl.bindVertexArray(null); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.activeTexture(gl.TEXTURE0); };
+  const alive = () => ok && !gl.isContextLost();
+  const plain = fn => {
+    const a = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL), f = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL), k = gl.getParameter(gl.UNPACK_ALIGNMENT);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.activeTexture(gl.TEXTURE0);
+    try { fn(); } finally { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, a); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, f); gl.pixelStorei(gl.UNPACK_ALIGNMENT, k); }
+  };
+  function init(shared) {
+    gl = shared; ok = false; W = H = S = 0; T = {}; fb = {}; cell = layer = fiber = sideKey = null; brushes = []; tips = {}; queue = [];
+    try {
+      if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) throw new Error('16비트 실수 텍스처를 쓸 수 없어요');
+      M = packOilRgbPairs(ATELIER_RGB_PAIRS); pr = { stamp: link(STAMP), pick: link(PICK), show: link(SHOW), start: link(START), pack: link(PACK) }; vao = gl.createVertexArray(); ok = true;
+    } catch (err) { console.error('유화 엔진을 켜지 못했어요', err); }
+    return ok;
+  }
+
+  const files = {}, src = n => 'assets/atelier/oil/' + n + '.png';
+  const load = n => files[n] ||= new Promise((res, rej) => { const i = new Image(); i.onload = () => { files[n].img = i; res(i); }; i.onerror = () => { delete files[n]; rej(new Error('유화 붓 그림을 불러오지 못했어요: ' + n)); }; i.src = src(n); });
+  const prepare = kind => Promise.all([load('oil_' + SPECS[kind].file), load('mat-iris-canvas-1')]);
+  const ready = kind => !!(files['oil_' + SPECS[kind].file]?.img && files['mat-iris-canvas-1']?.img);
+  function textures(kind) {
+    plain(() => {
+      if (!tips[kind]) { gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); tips[kind] = image(0, 0, 0, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, files['oil_' + SPECS[kind].file].img); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); }
+      if (!fiber) { fiber = image(0, 0, 0, true, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, files['mat-iris-canvas-1'].img); }
+    });
+  }
+  const freeBrush = b => { for (const t of [...b.p, ...b.l, ...b.c, ...(b.s || [])]) gl.deleteTexture(t); b.f.forEach(f => gl.deleteFramebuffer(f)); if (b.sf) gl.deleteFramebuffer(b.sf); };
+
+  function copyBrush(from, to) { gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.activeTexture(gl.TEXTURE0); to.forEach((t, k) => { gl.readBuffer(gl.COLOR_ATTACHMENT0 + k); gl.bindTexture(gl.TEXTURE_2D, t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, P, P); }); gl.readBuffer(gl.COLOR_ATTACHMENT0); }
+  function keepBrush(b) { if (!b.s) { b.s = [0, 1, 2].map(() => image(P, P, gl.RGBA16F)); b.sf = target(...b.s); } copyBrush(b.f[b.i], b.s); }
+  function backBrush(b) { copyBrush(b.sf, [b.p[0], b.l[0], b.c[0]]); b.i = 0; b.n = 0; }
+  function newBrush() { const two = f => [image(P, P, f), image(P, P, f)], b = { p: two(gl.RGBA16F), l: two(gl.RGBA16F), c: two(gl.RGBA16F), i: 0, n: 0 }; b.f = [0, 1].map(k => target(b.p[k], b.l[k], b.c[k])); return b; }
+  function wash(b) { gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, b.f[0]); gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]); gl.clearBufferfv(gl.COLOR, 1, [0, 0, fx.dry ? 0 : 1, 1]); gl.clearBufferfv(gl.COLOR, 2, fx.dry ? [0, 0, 0, 0] : [...fx.col, fx.inkA]);
+    if (fx.swt && !fx.dry) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, b.c[0]); plain(() => gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, P, P, gl.RGBA, gl.FLOAT, fx.swt.f || (fx.swt.f = Float32Array.from(fx.swt.px, v => v / 255)))); }
+    b.i = 0; b.n = 0; }
+
+  function begin(l, w, h, opt) {
+    if (!alive() || !ready(opt.kind)) return false;
+    try {
+      if (w !== W || h !== H || !T.fg) {
+        for (const t of Object.values(T)) gl.deleteTexture(t); for (const f of Object.values(fb)) gl.deleteFramebuffer(f);
+        T = {}; fb = {}; W = w; H = h; sideKey = null; T.fg = image(w, h); T.ht = image(w, h, gl.R16F); T.org = image(w, h); T.out = image(w, h); T.sel = image(w, h);
+        fb.cur = target(T.fg, T.ht); fb.fg = target(T.fg); fb.org = target(T.org); fb.out = target(T.out); fb.sel = target(T.sel);
+      }
+      textures(opt.kind); const o = l.oil && l.oil.w === w && l.oil.h === h ? l.oil : null; if (!o) l.oil = null;
+      plain(() => {
+        gl.bindTexture(gl.TEXTURE_2D, T.org); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, l.canvas);
+        if (opt.sel) { gl.bindTexture(gl.TEXTURE_2D, T.sel); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, opt.sel); }
+        if (o && sideKey !== o.key) {
+          if (!T.sc) { T.sc = image(w, h); T.sh = image(w, h, gl.RG8); }
+          gl.bindTexture(gl.TEXTURE_2D, T.sc); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, o.c);
+          gl.bindTexture(gl.TEXTURE_2D, T.sh); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RG, gl.UNSIGNED_BYTE, new Uint8Array(o.z.buffer)); sideKey = o.key;
+        }
+      });
+      layer = l; sel = !!opt.sel; lock = !!opt.lock; sp = SPECS[opt.kind]; queue = [];
+      const f = Math.fround(opt.flow), mix = ([a, b]) => (1 - f) * a + f * b;
+      fx = { kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f, mix: opt.mix, smooth: mix(sp.smooth), thick: mix(sp.thick), col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
+      const tag = [opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
+      while (brushes.length > opt.count) freeBrush(brushes.pop()); while (brushes.length < opt.count) brushes.push(newBrush());
+      if (keep) brushes.forEach(keepBrush);
+      restart(); done(); return !gl.isContextLost();
+    } catch (err) { console.error(err); done(); layer = null; W = H = 0; return false; }
+  }
+  let keep = false, used = null;
+  function use(p) { gl.useProgram(p.p); return p.u; }
+  function restart() {
+    queue = []; if (!alive() || !layer) return;
+    gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.bindVertexArray(vao); gl.bindFramebuffer(gl.FRAMEBUFFER, fb.cur); gl.viewport(0, 0, W, H);
+    const u = use(pr.start); bind(0, T.org, u.uOrg); bind(1, fx.has ? T.sc : T.org, u.uSc); bind(2, fx.has ? T.sh : T.org, u.uSh); gl.uniform2i(u.uDoc, W, H); gl.uniform1i(u.uHas, fx.has ? 1 : 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    brushes.forEach(keep ? backBrush : wash); none(hit); fresh = true; box.x0 = box.y0 = 0; box.x1 = W; box.y1 = H; done();
+  }
+
+  function add(d) { if (layer) queue.push(d); }
+  const maxSize = () => Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 4096);
+  function cells(need) {
+    if (S >= need) return; S = Math.min(maxSize(), Math.max(need, Math.ceil(S * 1.5))); if (cell) { gl.deleteTexture(cell.c); gl.deleteTexture(cell.h); for (const f of cell.f) gl.deleteFramebuffer(f); }
+    const c = image(S, S), h = image(S, S, gl.R16F); cell = { c, h, f: [target(c, h), target(c), target(h)] };
+  }
+  function flush() {
+    if (!queue.length && !fresh) return; if (!alive() || !layer) { queue = []; return; }
+    if (queue.length) cells(Math.ceil(queue.reduce((m, d) => Math.max(m, d.size), 0)) + 2);
+    gl.disable(gl.BLEND); gl.bindVertexArray(vao);
+    const a = pr.stamp.u, c = pr.pick.u;
+    for (const [q, u] of [[pr.pick, c], [pr.stamp, a]]) { gl.useProgram(q.p); gl.uniform4fv(u.uM, M); gl.uniform2i(u.uDoc, W, H); gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1f(u.uBrush, fx.flow); }
+    gl.uniform2f(a.uSm, fx.smooth, fx.fiber);
+    gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
+    for (const d of queue) {
+      const b = brushes[d.b || 0]; if (!b) continue;
+      const X = Math.round(d.x - 0.5) + 0.5, Y = Math.round(d.y - 0.5) + 0.5;
+      const ox = Math.floor(X - d.size / 2), oy = Math.floor(Y - d.size / 2), x0 = Math.max(0, ox), y0 = Math.max(0, oy), x1 = Math.min(W, ox + S, Math.ceil(X + d.size / 2)), y1 = Math.min(H, oy + S, Math.ceil(Y + d.size / 2)), w = x1 - x0, h = y1 - y0;
+      if (w > 0 && h > 0) {
+        gl.useProgram(pr.stamp.p); gl.bindFramebuffer(gl.FRAMEBUFFER, cell.f[0]); gl.viewport(0, 0, S, S); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w, h);
+        bind(0, T.fg, a.uFg); bind(1, T.ht, a.uHt); bind(2, b.p[b.i], a.uPick); bind(3, b.l[b.i], a.uLoad); bind(6, b.c[b.i], a.uBase); bind(4, tips[fx.kind], a.uTip); bind(5, fiber, a.uFib);
+        const th = (d.flip ? 0 : Math.PI) - d.az - (d.flip ? -1 : 1) * (d.rot || 0);
+
+        gl.uniform2i(a.uO, x0, y0); gl.uniform2f(a.uC, X, Y); gl.uniform1f(a.uS, d.size); gl.uniform1f(a.uPress, d.press); gl.uniform1f(a.uAlt, d.alt); gl.uniform1f(a.uAz, d.ax ?? d.az);
+        gl.uniform3f(a.uRot, Math.cos(th), Math.sin(th), d.flip ? -1 : 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST); gl.activeTexture(gl.TEXTURE0);
+        for (const [f, t] of [[cell.f[1], T.fg], [cell.f[2], T.ht]]) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f); gl.bindTexture(gl.TEXTURE_2D, t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x0, y0, 0, 0, w, h); }
+        wide(box, x0, y0, x1, y1); wide(hit, x0, y0, x1, y1);
+      }
+      if (++b.n < N) continue; b.n = 0;
+      gl.useProgram(pr.pick.p); gl.bindFramebuffer(gl.FRAMEBUFFER, b.f[1 - b.i]); gl.viewport(0, 0, P, P); bind(0, T.fg, c.uFg); bind(1, T.ht, c.uHt); bind(2, b.p[b.i], c.uPick); bind(3, b.l[b.i], c.uLoad); bind(4, b.c[b.i], c.uBase);
+      gl.uniform2f(c.uC, X, Y); gl.uniform1f(c.uS, d.size); gl.uniform1f(c.uPress, d.press); gl.uniform1f(c.uRate, fx.mix); gl.uniform1f(c.uRunout, sp.runout);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); b.i = 1 - b.i;
+    }
+    queue = []; fresh = false;
+    const x = Math.max(0, box.x0 - 1), y = Math.max(0, box.y0 - 1), w = Math.min(W, box.x1 + 1) - x, h = Math.min(H, box.y1 + 1) - y;
+    if (w > 0 && h > 0) { gl.enable(gl.SCISSOR_TEST); gl.scissor(x, y, w, h); show(fb.out, 0, 0, W, H, 1); gl.disable(gl.SCISSOR_TEST); }
+    done();
+  }
+  function show(f, x, y, w, h, pre) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); const u = use(pr.show); bind(0, T.fg, u.uFg); bind(1, T.ht, u.uHt); bind(2, T.org, u.uOrg); bind(3, T.sel, u.uSel);
+    gl.uniform2i(u.uDoc, W, H); gl.uniform2i(u.uO, x, y); gl.uniform1i(u.uUse, sel ? 1 : 0); gl.uniform1i(u.uPre, pre); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function result(r, before) {
+    if (!alive() || !layer) return null;
+    flush(); const n = r.w * r.h, read = (f, x = r.x, y = r.y) => { const b = new Uint8Array(n * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.readPixels(x, y, r.w, r.h, gl.RGBA, gl.UNSIGNED_BYTE, b); return b; };
+    let t = null, f = null, lit, org, col, z8, m = null;
+    try {
+      t = image(r.w, r.h); f = target(t); gl.bindVertexArray(vao); gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); show(f, r.x, r.y, r.w, r.h, 0); lit = read(f, 0, 0);
+      const u = use(pr.pack); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, r.w, r.h); bind(0, T.ht, u.uHt); gl.uniform2i(u.uO, r.x, r.y); gl.drawArrays(gl.TRIANGLES, 0, 3); z8 = read(f, 0, 0);
+      col = read(fb.fg); org = read(fb.org); if (sel) m = read(fb.sel);
+    } catch (err) { console.error(err); return null; } finally { if (f) gl.deleteFramebuffer(f); if (t) gl.deleteTexture(t); done(); }
+    if (gl.isContextLost()) return null;
+    const res = new ImageData(new Uint8ClampedArray(before.data), r.w, r.h), d = res.data, was = crop(layer.oil, r), z = new Uint16Array(n), A = Math.abs;
+    for (let i = 0, k = 0; k < n; k++, i += 4) {
+      z[k] = z8[i] | z8[i + 1] << 8; const q = m ? m[i + 3] / 255 : 1;
+      if (q < 1) { if (was) { z[k] = was.z[k]; col.set(was.c.subarray(i, i + 4), i); } else { z[k] = 0; col.fill(0, i, i + 4); } if (!q) continue; }
+
+      const a = org[i + 3], g = lit[i + 3]; if (g === a && Math.max(A(lit[i] - org[i]), A(lit[i + 1] - org[i + 1]), A(lit[i + 2] - org[i + 2])) * a <= 382) continue;
+      if (q === 1) { d[i] = lit[i]; d[i + 1] = lit[i + 1]; d[i + 2] = lit[i + 2]; d[i + 3] = g; continue; }
+      const e = a + (g - a) * q; for (let j = 0; j < 3; j++) d[i + j] = e > 0 ? (org[i + j] * a * (1 - q) + lit[i + j] * g * q) / e : 0; d[i + 3] = e;
+    }
+    return { image: res, oil: { before: was, after: { c: col, z } } };
+  }
+
+  let keys = 0;
+  function crop(o, r) {
+    if (!o) return null; const c = new Uint8Array(r.w * r.h * 4), z = new Uint16Array(r.w * r.h);
+    for (let y = 0; y < r.h; y++) { const s = (r.y + y) * o.w + r.x; c.set(o.c.subarray(s * 4, (s + r.w) * 4), y * r.w * 4); z.set(o.z.subarray(s, s + r.w), y * r.w); } return { c, z };
+  }
+  function patch(l, w, h, r, p) {
+    let o = l.oil; if (!o || o.w !== w || o.h !== h) { if (!p) return; o = l.oil = { w, h, c: new Uint8Array(w * h * 4), z: new Uint16Array(w * h) }; }
+    for (let y = 0; y < r.h; y++) { const s = (r.y + y) * w + r.x; if (p) { o.c.set(p.c.subarray(y * r.w * 4, (y + 1) * r.w * 4), s * 4); o.z.set(p.z.subarray(y * r.w, (y + 1) * r.w), s); } else { o.c.fill(0, s * 4, (s + r.w) * 4); o.z.fill(0, s, s + r.w); } }
+    o.key = ++keys;
+  }
+  function end() { layer = null; queue = []; none(box); }
+  function takeDirty() { const d = isFinite(box.x0) ? { x0: box.x0 - 1, y0: box.y0 - 1, x1: box.x1 + 1, y1: box.y1 + 1 } : { ...box }; none(box); return d; }
+  return { SPECS, SIZE, FLOW, MIX, pose, spacing, init, prepare, ready, begin, add, flush, restart, result, patch, end, takeDirty, load,
+    get texture() { return T.out; }, get layer() { return layer; }, get ok() { return alive(); } };
+})();
