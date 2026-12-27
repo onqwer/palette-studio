@@ -32,3 +32,12 @@ test('Transparent import padding is excluded from the repeat',()=>{
   for(let i=12;i<24;i++) c.data[i*4+3]=123;
   assert.ok(alpha(fit('square',c)).every(a=>a===123));
 });
+
+test('Mirror excludes the faded contour of a tapered stamp',()=>{
+  const c=canvas(9,9);
+  for(let y=0;y<9;y++) for(let x=0;x<9;x++){
+    const r=Math.abs(y-4)+Math.abs(x-4);
+    c.data[4*(9*y+x)+3]=r<4?180:r===4?1:0;
+  }
+  assert.ok(alpha(fit('square',c)).every(a=>a===180));
+});

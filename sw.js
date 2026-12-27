@@ -1,6 +1,6 @@
 
 
-const VERSION = 'palette-studio-v0.1.12';
+const VERSION = 'palette-studio-v0.1.13';
 const SHELL = [
   'assets/classic/oil/mat-iris-canvas-1.png',
   'assets/classic/oil/oil_blocky.png',
@@ -87,7 +87,7 @@ const WAIT = 4000;
 let quiet = 0;
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(path => new Request(path, {cache:'reload'})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
@@ -98,13 +98,16 @@ self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;
   const shell = SHELL.some(p => u.pathname.endsWith(p.replace('./', '/')) || u.pathname.endsWith('/' + p));
-  const saved = () => caches.match(e.request, { ignoreSearch: true });
+  const saved = async () => {
+    const cache = await caches.open(VERSION);
+    return cache.match(e.request, { ignoreSearch: !u.searchParams.has('v') });
+  };
   const net = fetch(e.request, { cache: 'no-cache' }).then(r => {
     quiet = 0;
     if (r.ok && shell) { const cp = r.clone(); caches.open(VERSION).then(c => c.put(e.request, cp)); }
     return r;
   });
-  const late = new Promise(res => { if (shell) setTimeout(() => saved().then(r => { if (r) { quiet = Date.now() + 30000; res(r); } }), Date.now() < quiet ? 0 : WAIT); });
+  const late = new Promise(res => { if (shell && !u.searchParams.has('v')) setTimeout(() => saved().then(r => { if (r) { quiet = Date.now() + 30000; res(r); } }), Date.now() < quiet ? 0 : WAIT); });
 
-  e.respondWith(Promise.race([net, late]).catch(() => saved().then(r => r || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()))));
+  e.respondWith(Promise.race([net, late]).catch(() => caches.open(VERSION).then(async c => (await c.match(e.request,{ignoreSearch:true})) || (e.request.mode === 'navigate' ? await c.match('index.html') : Response.error()))));
 });

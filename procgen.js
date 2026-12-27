@@ -223,37 +223,56 @@ function fitTip(key, source, mode = 'mirror') {
   const rgba = source.getContext('2d').getImageData(0,0,w,h).data;
   let left=w, right=-1, top=h, bottom=-1;
   const xMin=new Int32Array(h).fill(w), xMax=new Int32Array(h).fill(-1);
-  const yMin=new Int32Array(w).fill(h), yMax=new Int32Array(w).fill(-1);
+  let sum=0, count=0;
   for (let y=0; y<h; y++) for (let x=0; x<w; x++) {
-    if (!rgba[4*(y*w+x)+3]) continue;
+    const a=rgba[4*(y*w+x)+3];
+    if (!a) continue;
+    sum+=a; count++;
     xMin[y]=Math.min(xMin[y],x); xMax[y]=x;
-    yMin[x]=Math.min(yMin[x],y); yMax[x]=y;
     left=Math.min(left,x); right=Math.max(right,x);
     top=Math.min(top,y); bottom=Math.max(bottom,y);
   }
-  if (right < left) return outline;
+  if (!count) return outline;
+  // A tapered stamp's bounding box includes its faded contour. Find the
+  // largest rectangle within the row spans of the ink, retaining holes.
+  // Rectangular tiles already have usable edges and need no trimming.
+  let rectangular=true;
+  for (let y=top;y<=bottom;y++) {
+    if (xMin[y]!==left || xMax[y]!==right) { rectangular=false; break; }
+  }
+  if (!rectangular) {
+    const threshold=sum/count, heights=new Int32Array(w+1), stack=new Int32Array(w+1);
+    let best=0, bounds;
+    for (let y=top;y<=bottom;y++) {
+      let lo=xMin[y], hi=xMax[y];
+      while (lo<=hi && rgba[4*(y*w+lo)+3]<threshold) lo++;
+      while (hi>=lo && rgba[4*(y*w+hi)+3]<threshold) hi--;
+      let depth=0;
+      for (let x=left;x<=right+1;x++) {
+        heights[x]=x>=lo && x<=hi ? heights[x]+1 : 0;
+        while (depth && heights[stack[depth-1]]>heights[x]) {
+          const rows=heights[stack[--depth]], start=depth ? stack[depth-1]+1 : left;
+          const area=(x-start)*rows;
+          if (area>best) { best=area; bounds=[start,x-1,y-rows+1,y]; }
+        }
+        stack[depth++]=x;
+      }
+    }
+    if (bounds) [left,right,top,bottom]=bounds;
+  }
   const sw=right-left+1, sh=bottom-top+1, side=Math.max(w,h), n=Math.min(1024,side);
   const out=mk(n,n), ctx=out.getContext('2d');
   if (mode === 'stretch') {
-    ctx.drawImage(source,left,top,sw,sh,0,0,n,n);
+    // Isolate the tile so bilinear interpolation cannot sample the old edge.
+    const tile=mk(sw,sh);
+    tile.getContext('2d').drawImage(source,left,top,sw,sh,0,0,sw,sh);
+    ctx.drawImage(tile,0,0,n,n);
   } else {
     const img=ctx.createImageData(n,n);
     const mirror=(v,len)=>{
       const period=2*len, t=((v%period)+period)%period;
       return t<len ? t : period-1-t;
     };
-    // Only extend exterior corners. Clear areas enclosed by ink on either
-    // axis remain transparent, including the holes in a perforated tip.
-    function sample(x,y) {
-      const outsideRow = x<xMin[y] || x>xMax[y];
-      const outsideCol = y<yMin[x] || y>yMax[x];
-      if (outsideRow && outsideCol && xMax[y]>=0 && yMax[x]>=0) {
-        const rw=xMax[y]-xMin[y]+1, ch=yMax[x]-yMin[x]+1;
-        if (rw>=ch) x=xMin[y]+mirror(x-xMin[y],rw);
-        else y=yMin[x]+mirror(y-yMin[x],ch);
-      }
-      return rgba[4*(y*w+x)+3];
-    }
     // Keep the source aligned with the middle of the stamp. Copy pixels
     // without filtering when the native resolution fits.
     for (let j=0;j<n;j++) {
@@ -262,7 +281,7 @@ function fitTip(key, source, mode = 'mirror') {
         const x=left+mirror(Math.floor((i+.5)*side/n-(side-w)/2)-left,sw);
         const k=4*(j*n+i);
         img.data[k]=img.data[k+1]=img.data[k+2]=255;
-        img.data[k+3]=sample(x,y);
+        img.data[k+3]=rgba[4*(y*w+x)+3];
       }
     }
     ctx.putImageData(img,0,0);
