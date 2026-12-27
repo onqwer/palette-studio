@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Palette Studio · 펜슬 호버 시험</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#202e31;font:16px/1.5 system-ui;display:flex;flex-direction:column;height:100dvh;padding:16px;gap:12px}header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}a{color:#23695d;margin-left:auto}p{margin:0}#pad{flex:1;min-height:200px;background:radial-gradient(#d9e0dd 1px,transparent 1px) 0 0/22px 22px white;border:1px solid #cedad5;border-radius:18px;touch-action:none;user-select:none;-webkit-user-select:none;display:grid;place-items:center;color:#52716c}#dot{position:fixed;pointer-events:none;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;border:2px solid #096456;background:#188c7033}button{padding:10px 14px;background:#155e52;color:white;border:0;border-radius:10px;font:inherit}button:disabled{opacity:.4}output{font-weight:600}small{color:#47655e}
+</style>
+<header><b>Palette Studio · 0.5 mm 호버 시험</b><a href="./">앱으로</a></header>
+<p>펜촉을 화면에서 멀리 뗐다가 아래 영역에 천천히 가까이 대세요. 초록 원이 미리보기입니다. 닿아도 그림은 그려지지 않습니다.</p>
+<output id="status" aria-live="polite">펜 신호 대기 중</output>
+<small id="data">접촉 전 신호 0회 · 거리값 미확인</small>
+<div id="pad">이곳에서 펜슬을 움직여 보세요</div>
+<div id="dot" hidden></div>
+<footer><button id="set" disabled>현재 간격을 0.5 mm로 지정</button><button id="reset">초기화</button></footer>
+<small id="note">거리값이 바뀌면 두께를 아는 0.5 mm 비전도성 시트를 화면에 놓고, 펜촉을 시트 위에 가볍게 댄 채 다른 손으로 지정하세요. 시트를 치운 뒤 다시 시험하세요.</small>
+<script>
+const get=id=>document.getElementById(id), pad=get('pad'), dot=get('dot'), set=get('set');
+let count=0, down=false, field=null, last=null, low=Infinity, high=-Infinity, limit=null;
+function stop(msg){
+  dot.hidden=true; set.disabled=true; last=null; get('status').textContent=msg;
+}
+function sample(e){
+  if(e.pointerType!=='pen'){
+    if(!count && !down) get('status').textContent='입력 종류 '+e.pointerType+' · 펜 신호 대기 중';
+    return;
+  }
+  if(down || e.buttons || e.pressure>0) return stop('접촉 감지 · 미리보기 꺼짐');
+  count++;
+  field ||= ['zOffset','webkitZOffset'].find(k=>Number.isFinite(e[k]));
+  last=field && Number.isFinite(e[field]) ? e[field] : null;
+  if(last!==null){low=Math.min(low,last);high=Math.max(high,last)}
+  set.disabled=last===null || high<=low;
+  const on=limit===null || (last!==null && last<=limit);
+  dot.hidden=!on; dot.style.left=e.clientX+'px'; dot.style.top=e.clientY+'px';
+  get('status').textContent='접촉 전 감지 · 미리보기 '+(on?'켜짐':'꺼짐');
+  get('data').textContent='접촉 전 신호 '+count+'회 · '+(last===null?'zOffset 없음 · 거리 판정 불가':field+' '+last.toFixed(4)+' · 범위 '+low.toFixed(4)+' – '+high.toFixed(4))+' · '+(limit===null?'전체 호버 표시':'기준값 '+limit.toFixed(4));
+}
+for(const name of ['pointerenter','pointermove']) pad.addEventListener(name,sample);
+pad.onpointerdown=e=>{if(e.pointerType==='pen'){down=true;stop('접촉 감지 · 미리보기 꺼짐')}};
+for(const name of ['pointerup','pointercancel','pointerleave']) pad.addEventListener(name,e=>{if(e.pointerType==='pen'){down=false;stop('펜을 다시 가까이 대세요')}});
+window.onblur=()=>{down=false;stop('펜 신호 대기 중')};
+set.onclick=()=>{if(!set.disabled){limit=last;get('note').textContent='사용자가 지정한 기준값 '+limit.toFixed(4)+' 이하에서만 표시합니다. 화면에 가까울수록 값이 작아지는 경우에만 유효합니다. 실제 거리는 자동 측정되지 않습니다.'}};
+get('reset').onclick=()=>location.reload();
+</script>
+</html>
