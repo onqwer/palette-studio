@@ -2281,6 +2281,45 @@ function startDraw(pid, ptype, pt, p, tiltInfo, sp, e) {
 
 function anyPanelOpen() { return [...document.querySelectorAll('.panel:not(.pinned)')].some(p => !p.classList.contains('hidden')); }
 
+// Hover is display-only. Do not sample pressure or start a stroke until contact.
+const pencilHover = (() => {
+  const ring = document.createElement('div'), tip = mk(128, 128);
+  ring.id = 'pencilHover';
+  ring.setAttribute('aria-hidden', 'true');
+  ring.style.cssText = 'position:fixed;left:0;top:0;pointer-events:none;z-index:2;border-radius:50%;box-shadow:0 0 0 1px #111,inset 0 0 0 1px white';
+  tip.style.cssText = 'width:100%;height:100%;opacity:.45;display:block';
+  ring.append(tip);
+  ring.hidden = true;
+  view.after(ring);
+  let source;
+  function hide() { ring.hidden = true; }
+  function move(e) {
+    if (e.pointerType !== 'pen') return;
+    if (e.buttons || e.pressure || penActive || !doc || stroke || gesture || picking ||
+        eyedropMode || extActive || !['brush','eraser','smudge','live','vector','vecEraser'].includes(tool) ||
+        anyPanelOpen()) return hide();
+    const cfg = T(), b = brushById(cfg.brushId);
+    const size = Math.max(3, cfg.size * viewScale(viewM));
+    const shape = b && (b.shape || (tool === 'brush' && !b.atelier && Number.isFinite(b.hard) ? baseTip(b) : null));
+    if (source !== shape) {
+      const ctx = tip.getContext('2d');
+      ctx.clearRect(0, 0, 128, 128);
+      if (shape) ctx.drawImage(shape, 0, 0, 128, 128);
+      source = shape;
+    }
+    ring.style.width = ring.style.height = size + 'px';
+    ring.style.transform = 'translate3d(' + (e.clientX-size/2) + 'px,' + (e.clientY-size/2) + 'px,0)';
+    tip.style.transform = 'rotate(' + Math.atan2(viewM.b, viewM.a) + 'rad) scaleY(' + (flipped ? -1 : 1) + ')';
+    ring.hidden = false;
+  }
+  view.addEventListener('pointerenter', move);
+  for (const name of ['pointerdown','pointercancel','pointerleave','pointerup'])
+    view.addEventListener(name, hide, true);
+  window.addEventListener('blur', hide);
+  document.addEventListener('visibilitychange', hide);
+  return { move };
+})();
+
 view.addEventListener('pointerdown', e => {
   e.preventDefault();
   if (anyPanelOpen()) { closePanels(); return; }
@@ -2348,6 +2387,7 @@ view.addEventListener('pointerdown', e => {
 });
 
 view.addEventListener('pointermove', e => {
+  pencilHover.move(e);
   e.preventDefault();
   const sp = spOf(e);
   const ct = contacts.get(e.pointerId);
@@ -2760,7 +2800,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.8';
+const APP_VERSION = '0.1.9';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
