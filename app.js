@@ -2768,7 +2768,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.10';
+const APP_VERSION = '0.1.11';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -3064,6 +3064,15 @@ const BrushShelf = (() => {
     }
     return tip ? baseTip(b) : null;
   }
+  // 내장 브러시는 원본 레코드만 읽어 현재 도구와 이미지 캐시를 유지한다.
+  async function librarySource(b,kind) {
+    if (!b.atelier || b.custom || b.rib || b.wc || b.oil) return source(b,kind);
+    const rec = await idbS('atelier','readonly',s => s.get(b.id));
+    if (!rec) return null;
+    const mask = kind === 'tip' ? rec.tipRawMask || rec.shapeMask : rec.grainTexMask;
+    if (mask) return BrushIO.maskRecordToCanvas(mask);
+    return kind === 'tip' ? baseTip({...b,shape:null}) : null;
+  }
   async function nativeTip(b) {
     if (b._nativeTip || !(b.oil || b.wc || b.rib) || (b.wc && !WC_SPECS[b.wc].stamp)) return;
     try {
@@ -3071,7 +3080,7 @@ const BrushShelf = (() => {
       if (b.tipGeometry && b._file) applyAtelierLook(b,true);
     } catch { toast('원본 붓끝을 불러오지 못해 단색으로 표시합니다'); }
   }
-  return {load,canvas,save,options,restore,live,source,nativeTip,importItems,exportItems:()=>[...items.values()]};
+  return {load,canvas,save,options,restore,live,source,librarySource,nativeTip,importItems,exportItems:()=>[...items.values()]};
 })();
 
 function buildShapePicker(b) {
@@ -3132,8 +3141,7 @@ function buildShapePicker(b) {
     input.click();
   });
   for (const [sel,kind,key] of [[tipSel,'tip','tipName'],[texSel,'tex','texName']]) {
-    sel.onchange = async () => {
-      let v = sel.value;
+    const applyChoice = async v => {
       if (v === 'png') v = await pickPng(kind);
       if (!v) return buildBrushList();
       if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
@@ -3143,6 +3151,13 @@ function buildShapePicker(b) {
       applyAtelierLook(b);
       if (kind === 'tex' && b.texName && b.grainDepth == null) setBrushValue(b,'grainDepth',0.7);
       await persist();
+    };
+    sel.onchange = () => applyChoice(sel.value);
+    sel.chooseMaterial = async src => {
+      const canvas = await BrushShelf.librarySource(src,kind);
+      if (!canvas) throw Error('missing material');
+      const id = await BrushShelf.save(kind,canvas,brushName(src));
+      await applyChoice(id);
     };
     const save = $(kind === 'tip' ? 'bsShareTip' : 'bsShareTex');
     save.disabled = kind === 'tex' && !b.grainTex && !(b.texName === undefined && (b.oil || b.wc || (b.rib && b.rib !== 'pen')));

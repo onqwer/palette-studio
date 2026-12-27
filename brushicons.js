@@ -58,6 +58,11 @@ var BrushIcons = (() => {
   transition: transform .15s; flex: none;
 }
 .bi-sel-btn.bi-open .bi-arrow { transform: rotate(180deg); }
+.bi-grid[hidden] { display:none }
+.bi-library { grid-column:1/-1; display:grid; grid-template-columns:inherit; gap:4px }
+.bi-library input { grid-column:1/-1; width:100%; min-width:0; box-sizing:border-box; padding:8px; font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px }
+.bi-library .bi-item { flex-direction:row; align-items:center; justify-content:flex-start; min-height:54px; grid-column:1/-1; text-align:left; overflow-wrap:anywhere; font-size:13px }
+.bi-library .bi-item[hidden] { display:none }
 .bi-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(${ITEM_MIN_W}px, 1fr));
@@ -239,6 +244,60 @@ var BrushIcons = (() => {
     return btn;
   }
 
+  const previews = new Map();
+  async function showLibrary(grid, kind, sel) {
+    if (!sel.chooseMaterial || !_brush || _brush.vec || grid.querySelector('.bi-library')) return;
+    const tip = kind === 'tip', choose = sel.chooseMaterial, target = _brush;
+    const list = document.createElement('div');
+    list.className = 'bi-library';
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.placeholder = '앱 브러시 이름 검색';
+    search.setAttribute('aria-label', search.placeholder);
+    const status = document.createElement('small');
+    status.style.gridColumn = '1/-1';
+    list.append(search, status);
+    grid.insertBefore(list,grid.querySelector('.bi-item[data-value="png"]') || null);
+    grid.scrollTop = 0;
+    const filter = () => {
+      const q = search.value.trim().toLowerCase();
+      for (const el of list.querySelectorAll('button')) el.hidden = !el.textContent.toLowerCase().includes(q);
+    };
+    search.oninput = filter;
+    status.textContent = '앱 브러시 불러오는 중…';
+    let count = 0;
+    for (const src of BRUSHES.slice()) {
+      if (!list.isConnected || choose !== sel.chooseMaterial) return;
+      if (src.vec || src === target) continue;
+      const key = kind + src.id, fixed = src.atelier && !src.custom && !src.rib;
+      let url = fixed && previews.get(key);
+      if (url === undefined || !fixed) {
+        try {
+          const canvas = await BrushShelf.librarySource(src,kind);
+          if (!list.isConnected) return;
+          url = canvas ? (tip ? _tipThumb : _texThumb)('orig', canvas) : null;
+          if (fixed) previews.set(key, url);
+        } catch { continue; }
+      }
+      if (!url) continue;
+      const item = _makeItem('lib:' + brushName(src), brushName(src), () => url);
+      item.lastChild.className = '';
+      item.hidden = !brushName(src).toLowerCase().includes(search.value.trim().toLowerCase());
+      item.onclick = async e => {
+        e.stopPropagation();
+        if (list.inert) return;
+        list.inert = true;
+        grid.hidden = true;
+        const btn = grid.previousElementSibling;
+        btn.classList.remove('bi-open'); btn.setAttribute('aria-expanded', 'false');
+        try { await choose(src); }
+        catch (err) { console.warn(err); toast('브러시 모양 또는 질감을 적용하지 못했어요'); }
+        finally { list.inert = false; }
+      };
+      list.appendChild(item); count++;
+    }
+    status.textContent = '앱 브러시 · ' + count;
+  }
   function _updateGrid(sel, kind) {
     const wrap = document.getElementById('bi-wrap-' + kind);
     if (!wrap) return;
@@ -270,6 +329,7 @@ var BrushIcons = (() => {
       grid.appendChild(item);
     }
 
+    if (!grid.hidden) showLibrary(grid, kind, sel);
     _updateSelection(sel, kind);
   }
 
@@ -362,6 +422,7 @@ var BrushIcons = (() => {
     selBtn.onclick = () => {
       const isOpen = !grid.hidden;
       grid.hidden = isOpen;
+      if (!isOpen) showLibrary(grid, kind, sel);
       selBtn.classList.toggle('bi-open', !isOpen);
       selBtn.setAttribute('aria-expanded', String(!isOpen));
     };
