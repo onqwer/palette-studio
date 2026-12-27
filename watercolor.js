@@ -352,9 +352,9 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   function prepare(id) {
     if (!ok) return Promise.resolve();
     const s = WC_SPECS[id] || WC_SPECS.basic, g = gl, jobs = [];
-    if (s.stamp && !stampTex.has(s.stamp)) jobs.push(asset(`assets/atelier/stamp/${s.stamp}.png`, im => { if (gl !== g || !ok || stampTex.has(s.stamp)) return; const t = image(gl.RGBA8, im.naturalWidth, im.naturalHeight, gl.RGBA, gl.UNSIGNED_BYTE, im, gl.LINEAR);
+    if (s.stamp && !stampTex.has(s.stamp)) jobs.push(asset(`assets/studio/stamp/${s.stamp}.png`, im => { if (gl !== g || !ok || stampTex.has(s.stamp)) return; const t = image(gl.RGBA8, im.naturalWidth, im.naturalHeight, gl.RGBA, gl.UNSIGNED_BYTE, im, gl.LINEAR);
       stampTex.set(s.stamp, t); }));
-    jobs.push(asset('assets/atelier/paper/mat_gem_3.png', im => { if (gl === g && ok && !paperTex.full) { paperTex = image(gl.RGBA8, im.naturalWidth, im.naturalHeight, gl.RGBA, gl.UNSIGNED_BYTE, im); paperTex.full = true; } }));
+    jobs.push(asset('assets/studio/paper/mat_gem_3.png', im => { if (gl === g && ok && !paperTex.full) { paperTex = image(gl.RGBA8, im.naturalWidth, im.naturalHeight, gl.RGBA, gl.UNSIGNED_BYTE, im); paperTex.full = true; } }));
     return Promise.all(jobs);
   }
   const ready = id => { const s = WC_SPECS[id] || WC_SPECS.basic; return !s.stamp || stampTex.has(s.stamp) || typeof Image === 'undefined'; };

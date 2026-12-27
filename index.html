@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Palette">
 <meta name="theme-color" content="#f5f5f5">
+<link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
 <link rel="stylesheet" href="style.css">
@@ -19,7 +20,7 @@
 
 <header id="topbar">
   <div class="group">
-    <button id="btnGallery" title="홈 (갤러리)"><span aria-hidden="true" style="font-size:22px">‹</span></button>
+    <button id="btnGallery" title="홈 (갤러리)"><img src="assets/studio/icons/tools/chevron_back.svg" alt="‹" onerror="this.replaceWith(document.createTextNode(this.alt))"></button>
   </div>
   <div class="group mid">
     <span id="docTitle">제목 없음</span>
@@ -37,18 +38,18 @@
 
 
 <nav id="toolrail">
-  <button id="btnBrush" data-tool="brush" class="tool active" title="픽셀 브러시 (B) — 다시 누르면 브러시 목록"><span aria-hidden="true" style="font-size:22px">✎</span><i class="fly"></i></button>
-  <button id="btnLive" data-tool="live" class="tool" title="라이브 브러시 (H)"><span aria-hidden="true" style="font-size:22px">≈</span><i class="fly"></i></button>
-  <button id="btnVector" data-tool="vector" class="tool" title="벡터 브러시 (V) — 다시 누르면 브러시 목록"><span aria-hidden="true" style="font-size:22px">✒</span><i class="fly"></i></button>
-  <button id="btnEraser" data-tool="eraser" class="tool" title="지우개 브러시 (E)"><span aria-hidden="true" style="font-size:22px">▱</span><i class="fly"></i></button>
-  <button id="btnSmudge" data-tool="smudge" class="tool" title="스머지"><span aria-hidden="true" style="font-size:22px">☝</span><i class="fly"></i></button>
-  <button id="btnMove" data-tool="move" class="tool" title="이동 및 변형"><span aria-hidden="true" style="font-size:22px">✥</span></button>
-  <button id="btnSelect" data-tool="select" class="tool" title="선택 (올가미·사각형·타원·자동)"><span aria-hidden="true" style="font-size:22px">⬚</span><i class="fly"></i></button>
-  <button id="btnFill" data-tool="fill" class="tool" title="채우기 — 다시 누르면 그라디언트"><span aria-hidden="true" style="font-size:22px">◩</span><i class="fly"></i></button>
-  <button id="btnShape" data-tool="shape" class="tool" title="모양 — 도형 놓고 채우기·지우기·선택"><span aria-hidden="true" style="font-size:22px">△</span><i class="fly"></i></button>
-  <button id="btnText" data-tool="text" class="tool" title="텍스트 — 캔버스를 눌러 글자 넣기, 글자 상자를 끌어 옮기기"><span aria-hidden="true" style="font-size:22px">T</span></button>
-  <button id="btnEyedrop" class="tool" title="스포이트 (길게 누르기)"><span aria-hidden="true" style="font-size:22px">⌖</span></button>
-  <button id="btnImage" class="tool" title="이미지 배치"><span aria-hidden="true" style="font-size:22px">▧</span></button>
+  <button id="btnBrush" data-tool="brush" class="tool active" title="픽셀 브러시 (B) — 다시 누르면 브러시 목록"><img src="assets/studio/icons/tools/S_Raster_Brush_22_N.svg" alt="✎" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnLive" data-tool="live" class="tool" title="라이브 브러시 (H)"><img src="assets/studio/icons/tools/S_BrushWaterColor_22_N.svg" alt="≈" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnVector" data-tool="vector" class="tool" title="벡터 브러시 (V) — 다시 누르면 브러시 목록"><img src="assets/studio/icons/tools/S_Vector_Brush_22_N.svg" alt="✒" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnEraser" data-tool="eraser" class="tool" title="지우개 브러시 (E)"><img src="assets/studio/icons/tools/S_Erase_22_N.svg" alt="▱" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnSmudge" data-tool="smudge" class="tool" title="스머지"><img src="assets/studio/icons/tools/S_Smudge_22_N.svg" alt="☝" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnMove" data-tool="move" class="tool" title="이동 및 변형"><img src="assets/studio/icons/tools/S_Move_22_N.svg" alt="✥" onerror="this.replaceWith(document.createTextNode(this.alt))"></button>
+  <button id="btnSelect" data-tool="select" class="tool" title="선택 (올가미·사각형·타원·자동)"><img src="assets/studio/icons/tools/S_FreeAndPolygonSelect_22_N.svg" alt="⬚" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnFill" data-tool="fill" class="tool" title="채우기 — 다시 누르면 그라디언트"><img src="assets/studio/icons/tools/S_ColorFill_22_N.svg" alt="◩" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnShape" data-tool="shape" class="tool" title="모양 — 도형 놓고 채우기·지우기·선택"><img src="assets/studio/icons/tools/S_Shapes_22_N.svg" alt="△" onerror="this.replaceWith(document.createTextNode(this.alt))"><i class="fly"></i></button>
+  <button id="btnText" data-tool="text" class="tool" title="텍스트 — 캔버스를 눌러 글자 넣기, 글자 상자를 끌어 옮기기"><img src="assets/studio/icons/tools/S_Text_22_N.svg" alt="T" onerror="this.replaceWith(document.createTextNode(this.alt))"></button>
+  <button id="btnEyedrop" class="tool" title="스포이트 (길게 누르기)"><img src="assets/studio/icons/tools/eyedropper.svg" alt="⌖" onerror="this.replaceWith(document.createTextNode(this.alt))"></button>
+  <button id="btnImage" class="tool" title="이미지 배치"><img src="assets/studio/icons/tools/Tool_image_import.svg" alt="▧" onerror="this.replaceWith(document.createTextNode(this.alt))"></button>
   <button id="btnColor" class="well" title="색상"><span id="colorChip"></span></button>
 </nav>
 <div id="insidePop" class="flyout hidden">
@@ -58,7 +59,7 @@
 </div>
 <div id="maskBar" class="hidden"><button id="maskShowB">레이어 표시</button><button id="maskHideB">레이어 숨기기</button></div>
 <div id="fillFly" class="flyout hidden">
-  <button data-pick="fill"><span aria-hidden="true" style="font-size:22px">◩</span><span>채우기</span></button>
+  <button data-pick="fill"><img src="assets/studio/icons/tools/S_ColorFill_22_N.svg" alt="◩" onerror="this.replaceWith(document.createTextNode(this.alt))"><span>채우기</span></button>
   <button data-pick="gradient"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 20L20 4"/></svg><span>그라디언트</span></button>
 </div>
 
@@ -115,7 +116,7 @@
     <button id="rlVis" title="레이어 표시"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></button>
     <button id="rlClip" title="레이어 클립"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5v12H9v-4"/><path d="M5 8h9v8"/><path d="M8 19l-3-3 3-3"/></svg></button>
     <button id="btnAdjust" title="모양 (색조·채도·흐림)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="9" r="5"/><circle cx="15" cy="9" r="5"/><circle cx="12" cy="15" r="5"/></svg></button>
-    <button id="rlMore" title="기타 레이어 옵션"><span aria-hidden="true" style="font-size:22px">…</span></button>
+    <button id="rlMore" title="기타 레이어 옵션"><img src="assets/studio/icons/tools/S_More_22_N.svg" alt="…" onerror="this.replaceWith(document.createTextNode(this.alt))"></button>
   </div>
   <div class="sec"><button id="btnAids" title="그리기 보조 도구 (길게 누르면 고르기)"></button></div>
 </nav>

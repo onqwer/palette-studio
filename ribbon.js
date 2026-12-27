@@ -284,7 +284,7 @@ void main() {
   }
 
 
-  const bits = {}, FILES = { pencil: 'assets/atelier/sketch/pencil_s2-50_30b.png', marker: 'assets/atelier/sketch/marker_4.png' }, paperOf = kind => kind === 'pencil' ? 'pencil' : isMarker(kind) ? 'marker' : null;
+  const bits = {}, FILES = { pencil: 'assets/studio/sketch/pencil_s2-50_30b.png', marker: 'assets/studio/sketch/marker_4.png' }, paperOf = kind => kind === 'pencil' ? 'pencil' : isMarker(kind) ? 'marker' : null;
   const ready = kind => { const k = paperOf(kind); return !k || !!bits[k]; };
   function prepare(kind) {
     const k = paperOf(kind); if (!k || bits[k]) return Promise.resolve(); loading ||= {};
@@ -296,7 +296,7 @@ void main() {
     if (!tips[kind]) { const t = tips[kind] = image(TIP, TIP, gl.RGBA16F, 10, gl.CLAMP_TO_EDGE, false); for (let l = 0, d = TIP; d; l++, d >>= 1) gl.texSubImage2D(gl.TEXTURE_2D, l, 0, 0, d, d, gl.RGBA, gl.FLOAT, tipLevel(kind, d)); gl.bindTexture(gl.TEXTURE_2D, t); }
     const k = paperOf(kind);
     if (k && !paper[k]) {
-      if (k === 'pencil') { const a = image(bits[k].width, bits[k].height, gl.RGBA8); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); const f = fbo(a), t = image(512, 512, gl.RGBA8, 1, gl.REPEAT, false); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1024, 0, 512, 512); gl.deleteFramebuffer(f); gl.deleteTexture(a); paper[k] = t; }
+      if (k === 'pencil') { const t = image(bits[k].width, bits[k].height, gl.RGBA8, 1, gl.REPEAT, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); paper[k] = t; }
       else { paper[k] = image(512, 512, gl.RGBA8, 1, gl.REPEAT, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bits[k]); }
     }
     if (isMarker(kind) && !lut) { lut = image(17, 17, gl.RGBA16F, 1, gl.CLAMP_TO_EDGE, false); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 17, 17, gl.RGBA, gl.FLOAT, pigmentTable()); }

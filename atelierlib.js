@@ -9,7 +9,7 @@ const AtelierLib = (() => {
     ['RAINBOW_TWIST', '레인보우 트위스트'], ['STAR_SCATTER', '별무리'], ['SHIMMER_CORD', '쉬머 코드'], ['SPIKED', '스파이크'], ['IVY', '아이비'], ['LEAFY_VINE', '잎이 무성한 덩굴'], ['CHEESY', '치즈'], ['TUBULAR', '튜브']]);
 
   const inTool = (tool, cat) => tool === 'eraser' ? cat === 'ERASERS' : cat !== 'ERASERS' && !(tool === 'smudge' && ['MULTICOLOR', 'MARKER', 'SKETCHING'].includes(cat));
-  const isBrush = f => f.group === 'brushes/abr' || (f.group === 'brushes/dcx' && /MULTICOLOR/.test(f.path));
+  const isBrush = f => !!f.settings;
   const CAT_NAME = Object.fromEntries(CATS);
 
   const PC_NAME = {
@@ -66,7 +66,7 @@ const AtelierLib = (() => {
     }
     throw err;
   }
-  const manifest = async () => null;
+  const manifest = () => fetchRetry('assets/studio/library.json', r => r.json(), { cache: 'no-cache' });
 
   let status = null;
   function setStatus(text, fail = false) {
@@ -77,7 +77,7 @@ const AtelierLib = (() => {
   }
 
   function register(meta) {
-    const pn = PC_NAME[meta.id.slice(3)]; if (pn) meta.name = pn;
+
     const b = { ...meta, atelier: true, _loaded: false };
     applyBrushValues(keepOrig(b));
     const o = brushOverrides[b.id] || {}; if ('tipName' in o) b.tipName = o.tipName; if ('texName' in o) b.texName = o.texName;
@@ -118,35 +118,71 @@ const AtelierLib = (() => {
     install(man);
   }
   async function reachable(man) {
-    const f = man.files.find(isBrush), c = new AbortController(), t = setTimeout(() => c.abort(), 6000);
-    try { const r = await fetch('assets/atelier/' + f.path, { signal: c.signal, cache: 'no-store' }); if (r.body) r.body.cancel().catch(() => {}); return r.ok; } catch { return false; } finally { clearTimeout(t); }
+    try { return !!(await manifest()); } catch { return false; }
+  }
+
+  function studioBrush(entry, seed) {
+    const b = {...entry.settings, src:'Studio'};
+    const has = k => entry.flags.includes(k);
+    const label = b.id.split('.')[1];
+    b.name = '스튜디오 ' + (MULTI.get(label) || PC_NAME[b.id.slice(3)] || koName(label));
+    let state = 9233 + seed * 4729;
+    const rand = () => ((state = Math.imul(1664525,state) + 1013904223 >>> 0) / 4294967296);
+    function pattern(kind) {
+      const n = 160, a = new Uint8Array(n*n), phase = rand()*6.28;
+      const dry = /CHARCOAL|SKETCH|DRY_MEDIA/.test(b.category);
+      const rake = /RAKES|BRISTLE|COMB/.test(b.id);
+      const flat = /FLAT|SQUARE|BLOCK|CHISEL/.test(label);
+      for (let i=0; i<a.length; ++i) {
+        const x=(i%n+.5)/n*2-1, y=((i/n|0)+.5)/n*2-1;
+        const r=flat ? Math.hypot(x*x,y*y) : Math.hypot(x,y);
+        const theta=Math.atan2(y,x);
+        const fiber=Math.sin(x*(20+seed%37)+phase+Math.sin(y*5)*.3);
+        const edge=.92+.045*Math.sin(theta*(seed%9+3)+phase)+.03*rand();
+        let value=Math.min(1,Math.max(0,(edge-r)/Math.max(.025,1-(b.hard??.8))));
+        if(kind==='grain') value=.23+.48*rand()+.12*fiber+.12*Math.sin(y*67+phase);
+        else if(kind==='dual') value*=.25+.75*rand();
+        else if(rake) value*=Math.pow(Math.abs(fiber),5);
+        else if(dry) value*=Math.pow(rand(),.9);
+        else if(b.category==='FX') value*=Math.pow(.5+.5*Math.cos((4+seed%8)*theta+phase+r*5),2);
+        else value*=.83+.11*fiber+.06*rand();
+        a[i]=Math.round(value*255);
+      }
+      return {w:n,h:n,a};
+    }
+    if(has('shapeMask')) {
+      const tip=pattern('tip');
+      b.shape=BrushIO.maskRecordToCanvas(tip);
+      if(has('tipRawMask')) b.tipRawMask=tip;
+    }
+    if(has('grainTexMask')) b.grainTex=BrushIO.maskRecordToCanvas(pattern('grain'));
+    if(has('dualShapeMask')) {
+      const dual=pattern('dual');
+      b.dualShape=BrushIO.maskRecordToCanvas(dual);
+      if(has('dualRawMask')) b.dualRawMask=dual;
+    }
+    if(b.multi) {
+      const c=mk(128,128), ctx=c.getContext('2d');
+      for(let j=0;j<128;j++){
+        ctx.fillStyle='hsl('+((seed*47+j*(1+seed%4))%360)+' 76% 57%)';
+        ctx.fillRect(j,0,1,128);
+      }
+      b.reservoirMask={w:128,h:128,px:ctx.getImageData(0,0,128,128).data};
+    }
+    return b;
   }
 
   async function install(man) {
     if (installing) return; installing = true;
-    const files = man.files.filter(isBrush).map(f => f.path).sort((a, b) => /\.zip$/.test(a) - /\.zip$/.test(b) || (a < b ? -1 : 1));
+    const files = man.files.filter(isBrush);
     const items = [];
     const t0 = performance.now();
-
-    const aux = {};
-    try { const r = await fetch('assets/atelier/brushes/meta/auxiliaryData.json'); if (r.ok) for (const x of (await r.json()).parameters || []) aux[x.guid] = x; } catch {               }
     try {
       for (let i = 0; i < files.length; i++) {
-        const p = files[i], key = p.split('/').pop().replace(/\.(abr|zip)$/, ''), multi = p.endsWith('.zip');
-        const [cat, name] = key.split('.');
+        const p = files[i].settings.id;
         if (i % 5 === 0) { const s = `기본 브러시 준비 중… ${i}/${files.length}`; setStatus(s); if (typeof progress === 'function') progress(s, true); }
         try {
-          const buf = await fetchRetry('assets/atelier/' + p, r => r.arrayBuffer()); if (!buf) throw new Error('파일 없음');
-          const notes = [], list = multi ? [await BrushIO._test.multiColorRead(buf, { name: key + '.zip', atelier: true }, notes)] : BrushIO._test.abrRead(buf, { name: key + '.abr', atelier: true }, notes);
-          if (!list.length) continue;
-          const b = list[0];
-          Object.assign(b, { id: 'fr:' + key, name: multi ? MULTI.get(name) || koName(name) : PC_NAME[key] || koName(name), category: cat, atelier: true, custom: false, src: 'Atelier', order: multi ? files.length + [...MULTI.keys()].indexOf(name) : i });
-
-          const ax = aux[key];
-          if (ax?.angleResponseType != null) b.angleResponseType = ax.angleResponseType;
-          if (ax && ax.smudgeSpacing != null) b.smudgeSpacing = ax.smudgeSpacing;
-          if (ax && ax.sizeResponseType && b.szTilt3) { b.sizePT = true; b.sizeResp = ax.sizeResponseType; }
-
+          const b = studioBrush(files[i], i);
           let thumb = b.preview; delete b.preview;
           if (!thumb) { const c = mk(260, 80); drawBrushPreview(c, b); thumb = await new Promise(r => c.toBlob(r, 'image/png')); }
           const rec = await BrushIO.toRecord(b); rec.id = b.id;

@@ -82,7 +82,7 @@ const Shapes = (() => {
     loading = (async () => {
       for (const [id, name] of LIST) {
         try {
-          const r = await fetch(`assets/atelier/shapes/shape.${id}.svg`);
+          const r = await fetch(`assets/studio/shapes/shape.${id}.svg`);
           if (!r.ok) continue;
           const svg = new DOMParser().parseFromString(await r.text(), 'image/svg+xml').documentElement;
           const vb = (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
@@ -270,7 +270,7 @@ const Shapes = (() => {
     const P = $('panelShape'); closePanels(); P.classList.remove('hidden');
     const g = $('shapeGrid'); await loadAll(); drawRecents(); drawMine();
     if (g.childElementCount) return mark();
-    if (!defs.size) { g.textContent = '모양 자산이 없어요 (assets/atelier/shapes)'; return; }
+    if (!defs.size) { g.textContent = '모양 자산이 없어요 (assets/studio/shapes)'; return; }
     for (const [id] of LIST) {
       const d = defs.get(id); if (!d) continue;
       const b = cell(d), n = document.createElement('span'); n.textContent = d.name; b.appendChild(n);

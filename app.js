@@ -1651,8 +1651,8 @@ function paperAsset(id) {
     a = { loading: true }; paperAssets.set(id, a);
     const img = new Image();
     img.onload = () => { const c = mk(img.naturalWidth, img.naturalHeight); c.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0); c.__gpuRepeat = true; c.__gpuMips = true; paperAssets.set(id, { canvas: c, shades: new Map() }); requestRender(); };
-    img.onerror = () => { paperAssets.set(id, { error: true }); toast('종이 질감 파일이 없어요 (assets/atelier/paper)'); requestRender(); };
-    img.src = `assets/atelier/paper/${id}.png`;
+    img.onerror = () => { paperAssets.set(id, { error: true }); toast('종이 질감 파일이 없어요 (assets/studio/paper)'); requestRender(); };
+    img.src = `assets/studio/paper/${id}.png`;
   }
   return a.canvas ? a : null;
 }
@@ -2796,7 +2796,7 @@ function brushMenu(b, it) {
 }
 function brushCard(b, cur) {
   const it = document.createElement('div'); it.className = 'brush-item' + (b.id === cur ? ' sel' : '');
-  const th = b.rib ? `assets/atelier/prev/rib-${b.rib}.png` : b.oil || b.wc ? `assets/atelier/prev/${b.srcId || b.id}.png` : b.atelier && !(b.saved && !b.multi && !b.vec && b._loaded) && AtelierLib.thumbOf(b.srcId || b.id);
+  const th = b.rib ? `assets/studio/prev/rib-${b.rib}.png` : b.oil || b.wc ? `assets/studio/prev/${b.srcId || b.id}.png` : b.atelier && !(b.saved && !b.multi && !b.vec && b._loaded) && AtelierLib.thumbOf(b.srcId || b.id);
   if (th) { const im = document.createElement('img'); im.src = th; im.className = b.atelier ? 'thumb' : 'thumb prev'; it.appendChild(im); }
   else { const c = mk(260, 80); drawBrushPreview(c, b.saved ? { ...b, ...b._orig } : b); it.appendChild(c); }
   const n = document.createElement('div'); n.textContent = brushName(b); it.appendChild(n);

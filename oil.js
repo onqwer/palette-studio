@@ -169,7 +169,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     return ok;
   }
 
-  const files = {}, src = n => 'assets/atelier/oil/' + n + '.png';
+  const files = {}, src = n => 'assets/studio/oil/' + n + '.png';
   const load = n => files[n] ||= new Promise((res, rej) => { const i = new Image(); i.onload = () => { files[n].img = i; res(i); }; i.onerror = () => { delete files[n]; rej(new Error('유화 붓 그림을 불러오지 못했어요: ' + n)); }; i.src = src(n); });
   const prepare = kind => Promise.all([load('oil_' + SPECS[kind].file), load('mat-iris-canvas-1')]);
   const ready = kind => !!(files['oil_' + SPECS[kind].file]?.img && files['mat-iris-canvas-1']?.img);
