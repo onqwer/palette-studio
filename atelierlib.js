@@ -78,7 +78,7 @@ const AtelierLib = (() => {
 
   function register(meta) {
 
-    const b = { ...meta, atelier: true, _loaded: false };
+    const b = { ...meta, name: meta.name.replace(/^스튜디오 /, ''), atelier: true, _loaded: false };
     applyBrushValues(keepOrig(b));
     const o = brushOverrides[b.id] || {}; if ('tipName' in o) b.tipName = o.tipName; if ('texName' in o) b.texName = o.texName;
     if (meta.thumb) thumbs.set(b.id, URL.createObjectURL(meta.thumb));
@@ -125,7 +125,7 @@ const AtelierLib = (() => {
     const b = {...entry.settings, src:'Studio'};
     const has = k => entry.flags.includes(k);
     const label = b.id.split('.')[1];
-    b.name = '스튜디오 ' + (MULTI.get(label) || PC_NAME[b.id.slice(3)] || koName(label));
+    b.name = MULTI.get(label) || PC_NAME[b.id.slice(3)] || koName(label);
     let state = 9233 + seed * 4729;
     const rand = () => ((state = Math.imul(1664525,state) + 1013904223 >>> 0) / 4294967296);
     function pattern(kind) {
