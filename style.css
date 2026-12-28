@@ -500,7 +500,16 @@ body.busy::after { content: ''; position: fixed; inset: 0; z-index: 119; }
 #bsShareTex:disabled { color:var(--muted); opacity:.55 }
 #vecSet select { max-width:60% }
 
-.tip-geometry { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:2px; margin:4px 0 12px; padding:3px; border-radius:10px; background:var(--panel2) }
-.tip-geometry button { display:grid; place-items:center; min-width:0; padding:0; min-height:42px; font-size:12px; color:var(--muted) }
-.tip-geometry svg { width:21px; height:21px }
-.tip-geometry button[aria-pressed=true] { background:var(--g-ff); box-shadow:0 1px 4px #0002; color:var(--accent); font-weight:600 }
+.tip-shapes { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:2px; margin:4px 0 12px; padding:3px; border-radius:10px; background:var(--panel2) }
+.tip-shapes button { display:grid; place-items:center; min-width:0; padding:0; min-height:42px; font-size:12px; color:var(--muted) }
+.tip-shapes svg { width:21px; height:21px }
+.tip-shapes button[aria-pressed=true] { background:var(--g-ff); box-shadow:0 1px 4px #0002; color:var(--accent); font-weight:600 }
+
+.tip-presets:not([hidden]) {display:flex; gap:6px; margin:6px 0; align-items:center}
+.tip-presets select {min-width:0; flex:1; width:0; min-height:36px}
+.tip-presets button {flex:none}
+.tip-editor {border-radius:10px; padding:8px; background:var(--panel2); margin:8px 0}
+.tip-editor canvas {display:block; width:min(100%,200px); height:auto; margin:auto; touch-action:none; cursor:crosshair}
+.tip-editor label input[type=range] {min-width:0; flex:1; width:0}
+.tip-editor output {text-align:right; min-width:4em; font-variant-numeric:tabular-nums}
+.tip-editor button {width:100%; min-height:40px; color:var(--accent); background:var(--panel); border-radius:7px}

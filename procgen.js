@@ -204,15 +204,35 @@ const outlines = {
   diamond: ['마름모','M12 1L23 12L12 23L1 12Z'],
   hexagon: ['육각형','M1 12L6.5 2.47H17.5L23 12L17.5 21.53H6.5Z']
 };
-function geometry(key) {
+function tipSpec(value) {
+  const key = typeof value === 'string' ? value : value?.key;
   if (!Object.hasOwn(outlines,key)) return null;
-  return cached('geometry|' + key, () => {
-    const c = document.createElement('canvas'); c.width = c.height = 256;
-    const x = c.getContext('2d');
-    x.scale(256/22,256/22); x.translate(-1,-1); x.fillStyle = '#fff';
-    x.fill(new Path2D(outlines[key][1]));
-    return c;
-  });
+  const num = (v, fallback, low, high) => Number.isFinite(v) ? clamp(v,low,high) : fallback;
+  return {key, w:num(value.w,100,5,100), h:num(value.h,100,5,100), angle:num(value.angle,0,-180,180)};
+}
+// Use the same centered transform for the handles and the actual stamp.
+// Fit the rotated bounds uniformly if a corner would leave the stamp.
+function tipFrame(spec) {
+  const angle=spec.angle*Math.PI/180, c=Math.abs(Math.cos(angle)), s=Math.abs(Math.sin(angle));
+  const w=spec.w/100, h=spec.h/100*(spec.key==='oval'?6/11:1);
+  const ellipse=spec.key==='circle'||spec.key==='oval';
+  const span=ellipse ? Math.hypot : (a,b)=>a+b;
+  const fit=1/Math.max(1,span(c*w,s*h),span(s*w,c*h));
+  return {angle,fit,w:w*fit,h:h*fit};
+}
+function geometry(value) {
+  const spec=tipSpec(value);
+  if (!spec) return null;
+  const render=()=>{
+    const canvas=mk(256,256), ctx=canvas.getContext('2d');
+    const {angle,fit}=tipFrame(spec);
+    ctx.translate(128,128); ctx.rotate(angle);
+    ctx.scale(256/22*fit*spec.w/100,256/22*fit*spec.h/100);
+    ctx.translate(-12,-12); ctx.fillStyle='#fff';
+    ctx.fill(new Path2D(outlines[spec.key][1]));
+    return canvas;
+  };
+  return typeof value==='string' ? cached('geometry|'+value,render) : render();
 }
 // Work from the unmodified tip every time. Alpha inside its bounds includes
 // intentional holes. Transparent padding from square PNG import is not grain.
@@ -300,19 +320,139 @@ function fitPicker(host,value,change) {
   host.append(sel);
 }
 function geometryPicker(host, current, onChange) {
+  const spec=tipSpec(current);
   host.replaceChildren();
-  host.className = 'tip-geometry';
+  host.className='tip-geometry';
   host.setAttribute('role','group'); host.setAttribute('aria-label','브러시 끝 도형');
-  for (const [key,[name,path]] of [['',['기존 모양','']],...Object.entries(outlines)]) {
-    const button = document.createElement('button');
-    button.type = 'button'; button.title = name; button.dataset.geometry = key;
+  const row=document.createElement('div');
+  row.className='tip-shapes';
+  host.append(row);
+  for (const key of ['','circle','oval','square','triangle']) {
+    const [name,path]=key ? outlines[key] : ['기존 모양',''];
+    const button=document.createElement('button');
+    button.type='button'; button.title=name; button.dataset.geometry=key;
     button.setAttribute('aria-label',name);
-    button.setAttribute('aria-pressed',String((current || '') === key));
-    if (path) button.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="' + path + '"/></svg>';
-    else button.textContent = '기존';
-    button.onclick = () => onChange(key);
-    host.append(button);
+    button.setAttribute('aria-pressed',String((spec?.key || '')===key));
+    if (path) button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="'+path+'"/></svg>';
+    else button.textContent='기존';
+    button.onclick=()=>onChange(key);
+    row.append(button);
   }
+  const storageKey='palette.tipPresets';
+  function presets() {
+    try {
+      const data=JSON.parse(localStorage.getItem(storageKey)||'[]');
+      return data.filter(p=>typeof p?.name==='string' && tipSpec(p.shape));
+    } catch { return []; }
+  }
+  const library=document.createElement('div');
+  library.className='tip-presets';
+  const select=document.createElement('select'), remove=document.createElement('button');
+  select.setAttribute('aria-label','저장한 도형');
+  remove.type='button'; remove.textContent='삭제';
+  library.append(select,remove); host.append(library);
+  function refresh() {
+    const items=presets();
+    library.hidden=!items.length;
+    select.replaceChildren(new Option('커스텀 도형 불러오기',''));
+    for (const p of items) select.add(new Option(p.name,p.name));
+    select.value=items.find(p=>JSON.stringify(tipSpec(p.shape))===JSON.stringify(spec))?.name || '';
+    remove.disabled=!select.value;
+  }
+  function write(items) {
+    try { localStorage.setItem(storageKey,JSON.stringify(items)); refresh(); return true; }
+    catch { toast('도형을 저장하지 못했어요. 기기 저장 공간을 확인하세요'); return false; }
+  }
+  select.onchange=()=>{
+    const item=presets().find(p=>p.name===select.value);
+    remove.disabled=!item;
+    if (item) onChange(tipSpec(item.shape));
+  };
+  remove.onclick=()=>{
+    const name=select.value;
+    if (name && confirm('“'+name+'” 도형을 목록에서 삭제할까요?')) write(presets().filter(p=>p.name!==name));
+  };
+  refresh();
+  if (!spec) return;
+  const editor=document.createElement('div');
+  editor.className='tip-editor';
+  editor.innerHTML='<canvas width="440" height="440" aria-label="가로·세로 조절점과 회전 손잡이"></canvas>';
+  host.append(editor);
+  const canvas=editor.firstChild, ctx=canvas.getContext('2d'), controls={};
+  const commit=()=>onChange({...spec});
+  for (const [key,name,min,max,unit] of [['w','가로',5,100,'%'],['h','세로',5,100,'%'],['angle','회전',-180,180,'°']]) {
+    const label=document.createElement('label'), input=document.createElement('input'), output=document.createElement('output');
+    Object.assign(input,{type:'range',min,max,step:1});
+    input.setAttribute('aria-label','도형 '+name);
+    controls[key]={input,output,unit};
+    input.oninput=()=>{spec[key]=+input.value; draw();};
+    input.onchange=commit;
+    label.append(name,input,output); editor.append(label);
+  }
+  const save=document.createElement('button');
+  save.type='button'; save.textContent='커스텀 도형 저장';
+  save.onclick=()=>{
+    const items=presets();
+    const name=prompt('커스텀 도형 이름',outlines[spec.key][0]+' '+(items.length+1))?.trim();
+    if (!name) return;
+    if (items.some(p=>p.name===name) && !confirm('“'+name+'” 도형을 덮어쓸까요?')) return;
+    if (write([{name,shape:{...spec}},...items.filter(p=>p.name!==name)])) toast('커스텀 도형을 저장했어요');
+  };
+  editor.append(save);
+  const radius=68;
+  let handles=[],drag=null;
+  function draw() {
+    for (const [key,{input,output,unit}] of Object.entries(controls)) {
+      input.value=spec[key]; output.textContent=spec[key]+unit;
+    }
+    const frame=tipFrame(spec), w=radius*frame.w, h=radius*frame.h;
+    const accent=getComputedStyle(host).getPropertyValue('--accent').trim() || '#286cdc';
+    ctx.setTransform(2,0,0,2,220,220);ctx.clearRect(-110,-110,220,220);
+    ctx.drawImage(geometry(spec),-radius,-radius,2*radius,2*radius);
+    ctx.globalCompositeOperation='source-in';ctx.fillStyle=accent;ctx.globalAlpha=.42;
+    ctx.fillRect(-110,-110,220,220);ctx.globalAlpha=1;ctx.globalCompositeOperation='source-over';
+    ctx.rotate(frame.angle);ctx.strokeStyle=accent;ctx.lineWidth=1.4;
+    ctx.strokeRect(-w,-h,2*w,2*h);
+    ctx.beginPath();ctx.moveTo(0,-h);ctx.lineTo(0,-h-26);ctx.stroke();
+    handles=[[0,-h-26,'rotate'],[w,0,'x'],[-w,0,'x'],[0,h,'y'],[0,-h,'y'],
+      [-w,-h,'xy'],[w,-h,'xy'],[-w,h,'xy'],[w,h,'xy']];
+    for (const [x,y,k] of handles) {
+      ctx.beginPath();ctx.arc(x,y,k==='rotate'?7:4,0,2*Math.PI);
+      ctx.fillStyle=k==='rotate'?accent:'#fff';ctx.fill();ctx.stroke();
+    }
+  }
+  function point(e,angle) {
+    const rect=canvas.getBoundingClientRect();
+    const x=(e.clientX-rect.left)*220/rect.width-110, y=(e.clientY-rect.top)*220/rect.height-110;
+    const c=Math.cos(angle),s=Math.sin(angle);
+    return [x*c+y*s,y*c-x*s];
+  }
+  canvas.onpointerdown=e=>{
+    if (drag) return;
+    const frame=tipFrame(spec),[x,y]=point(e,frame.angle);
+    let dist=15;
+    for (const [u,v,k] of handles) {
+      const d=Math.hypot(x-u,y-v);
+      if (d<dist) {dist=d;drag={id:e.pointerId,k,x,y,frame,start:{...spec}};}
+    }
+    if (drag) canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove=e=>{
+    if (drag?.id!==e.pointerId) return;
+    const {k,frame,start}=drag,[x,y]=point(e,frame.angle);
+    if (k==='rotate') {
+      const delta=Math.atan2(y,x)-Math.atan2(drag.y,drag.x);
+      spec.angle=(Math.round(start.angle+delta*180/Math.PI)+900)%360-180;
+    } else {
+      const resize=(v,v0,n,len)=>clamp(Math.round(n+(v-v0)*Math.sign(v0)*n/(radius*len)),5,100);
+      if (k.includes('x')) spec.w=resize(x,drag.x,start.w,frame.w);
+      if (k.includes('y')) spec.h=resize(y,drag.y,start.h,frame.h);
+    }
+    draw();
+  };
+  canvas.onpointerup=e=>{if(drag?.id===e.pointerId){drag=null;commit();}};
+  canvas.onlostpointercapture=e=>{if(drag?.id===e.pointerId){Object.assign(spec,drag.start);drag=null;draw();}};
+  draw();
 }
 const TIP_KINDS = ['round', 'chalk', 'charcoal', 'bristle', 'spatter', 'stipple', 'sponge', 'rake', 'leaf', 'grass', 'star'];
 const TEX_STYLES = ['paper', 'noise', 'canvas', 'dots'];

@@ -41,3 +41,16 @@ test('Mirror excludes the faded contour of a tapered stamp',()=>{
   }
   assert.ok(alpha(fit('square',c)).every(a=>a===180));
 });
+
+const frameCode = src.slice(src.indexOf('const outlines ='),src.indexOf('function geometry(value)'));
+const frame = new Function('clamp',frameCode+';return v=>tipFrame(tipSpec(v));')((v,a,b)=>Math.min(b,Math.max(a,v)));
+test('Custom tip rotation keeps proportions and fits the stamp',()=>{
+  for(let angle=-180;angle<=180;angle+=5){
+    const f=frame({key:'square',w:83,h:97,angle});
+    const c=Math.abs(Math.cos(f.angle)), s=Math.abs(Math.sin(f.angle));
+    assert.ok(c*f.w+s*f.h<=1+1e-12 && s*f.w+c*f.h<=1+1e-12);
+    assert.ok(Math.abs(f.w/f.h-83/97)<1e-12);
+  }
+  assert.equal(frame({key:'circle',w:100,h:100,angle:45}).fit,1);
+  for (const key of ['diamond','hexagon']) assert.equal(frame(key).fit,1);
+});

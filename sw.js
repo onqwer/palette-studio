@@ -1,6 +1,6 @@
 
 
-const VERSION = 'palette-studio-v0.1.13';
+const VERSION = 'palette-studio-v0.1.14';
 const SHELL = [
   'assets/classic/oil/mat-iris-canvas-1.png',
   'assets/classic/oil/oil_blocky.png',
