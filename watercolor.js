@@ -59,8 +59,17 @@ const WCGen = (() => {
 })();
 
 const wcSetOf = id => { const s = WC_SPECS[id] || WC_SPECS.basic; return { space: s.spaceX, scat: (s.scatY || 0) * 2, jr: s.jitR || 0, ja: s.jitA || 0, head: 'azTilt' }; };
+const WC_MEDIUM_DEFAULTS = { absorb:0, drying:50, viscosity:50, sediment:0, backrun:0 };
+function wcMediumParams(values) {
+  const level = key => Number.isFinite(values?.[key]) ? Math.max(0,Math.min(100,values[key]))/100 : WC_MEDIUM_DEFAULTS[key]/100;
+  // Artistic response curves. Midpoints preserve the 180-tick lifetime and unit mobility.
+  const speed = 2 ** (2*level('drying')-1);
+  return { seconds: Math.round(180/speed)/60, speed, mobility:2 ** (1-2*level('viscosity')),
+    absorb:level('absorb'), sediment:level('sediment'), backrun:level('backrun') };
+}
+
 const LiveWC = (() => {
-  const TILE = 256, OVER = 16, FREEZE = 3, DEPOSIT = 1.5, FEATHER = 2.5, MAX_STEPS = 3, MAX_TICKS = 8, SAVE_LIMIT = 48 * 1024 * 1024;
+  const TILE = 256, OVER = 16, DEPOSIT = 1.5, FEATHER = 2.5, MAX_STEPS = 3, MAX_TICKS = 8, SAVE_LIMIT = 48 * 1024 * 1024;
   let gl = null, ok = false, W = 0, H = 0, T = null, pr = {}, quad = null, inst = null, vaoFull = null, strip = null, mixTex = null, rndTex = null;
   let layer = null, wet = false, version = 0, clk = 0, tickN = 0, last = 0, lastDep = -1e9, spec = WC_SPECS.basic, tick = 0, shown = false;
   let segs = [], fresh = [], stamps = [], ink = [0, 0, 0], flow = 1, water = 1;
@@ -70,7 +79,7 @@ const LiveWC = (() => {
 
   const now = () => clk / 60;
 
-  const LIFE = FREEZE * 60; let tiles = new Map(), gone = new Map(), base = 0, clocks = new WeakMap(), dead = [], born = [], prev = null;
+  let medium = wcMediumParams(), FREEZE = medium.seconds, LIFE = FREEZE * 60; let tiles = new Map(), gone = new Map(), base = 0, clocks = new WeakMap(), dead = [], born = [], prev = null;
   const eng = () => base + clk;
   function touch(x0, y0, x1, y1) {
     const f = v => Math.floor(v / TILE), nx = Math.ceil(W / TILE), ny = Math.ceil(H / TILE);
@@ -152,11 +161,11 @@ void main() { vec2 p0 = vec2(aX.x, aY.x), p1 = vec2(aX.y, aY.y), p2 = vec2(aX.z,
   else if (aM.x > 1.0) { vec2 v = d * (aM.x - 1.0) + n * aM.y; vX = C + v * (aM.z > 1.1 ? 0.5 * (r2 + b.y) : r2); e = distance(p2, p3); t = mix(aT.z, aT.w, e <= 0.0 ? 1.0 : clamp((aM.x - 1.0) * r2 / e, 0.0, 1.0)); }
   else { float y = clamp(aM.y, -1.0, 1.0); vX = C + n * (y * mix(r1, r2, k) + (aM.y - y) * mix(b.x, b.y, k)); t = mix(aT.y, aT.z, k); }
   vS = vec2(t, aM.z); gl_Position = vec4(vX / uRes * 2.0 - 1.0, 0.0, 1.0); }`;
-  const FS_FRESH = HEAD + `in vec2 vX; in vec2 vS; uniform float uNow; uniform sampler2D uTile; out vec4 o;
+  const FS_FRESH = HEAD + `in vec2 vX; in vec2 vS; uniform float uNow, uLifetime; uniform sampler2D uTile; out vec4 o;
 void main() { vec2 g = vX / ${TILE.toFixed(1)}, t = fract(g); ivec2 i = ivec2(floor(g)), m = textureSize(uTile, 0) - 1;
   #define TV(a, b) texelFetch(uTile, clamp(i + ivec2(a, b), ivec2(0), m), 0).rg
   vec2 q = mix(mix(TV(0, 0), TV(1, 0), t.x), mix(TV(0, 1), TV(1, 1), t.x), t.y);
-  o = vec4((1.0 - clamp((uNow - vS.x + q.x) / ${FREEZE.toFixed(1)}, 0.0, 1.0)) * (1.0 - q.y) * clamp(2.0 - vS.y, 0.0, 1.0)); }`;
+  o = vec4((1.0 - clamp((uNow - vS.x + q.x) / uLifetime, 0.0, 1.0)) * (1.0 - q.y) * clamp(2.0 - vS.y, 0.0, 1.0)); }`;
 
   function ribbon() {
     const V = [], I = [], add = (a, b, c) => V.push(a, b, c) / 3 - 1, cell = (a, b, c, d) => I.push(a, b, c, b, d, c);
@@ -222,7 +231,7 @@ vec4 rnd(ivec2 p, vec2 off) { vec2 t = vec2(p - ((p >> 8) << 8)); return texture
 float fiber(ivec2 c, ivec2 n) { ivec2 s = textureSize(uPaper, 0); vec2 d = vec2(S0 + 1); ivec2 t = ivec2(floor((vec2(float(c.x) + 0.5, d.y - float(c.y) - 0.5) * d / 1024.0 + vec2(n.x, -n.y) * d / 500.0))); return texelFetch(uPaper, ((t % s) + s) % s, 0).r; }
 `;
 
-  const FS_STREAM = HEAD + `uniform sampler2D uV, uC, uR, uF, uRnd, uPaper; uniform vec4 uAct, uSct; uniform vec2 uGravity; uniform vec2 uEdge; out vec4 o;
+  const FS_STREAM = HEAD + `uniform sampler2D uV, uC, uR, uF, uRnd, uPaper, uTS; uniform vec4 uAct, uSct; uniform vec2 uGravity, uFlowParams; uniform vec2 uEdge; out vec4 o;
 ` + NEAR + `
 float hump(float x) { return abs(x) < 1.0 ? exp(-1.0 / (1.0 - x * x)) : 0.0; }
 void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; ivec2 q[5]; q[0] = c; for (int i = 0; i < 4; i++) q[i+1] = at(c + N4[i]);
@@ -239,15 +248,28 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; ive
   for (int i = 0; i < 5; i++) {
     float x = (2.0 * (r[i] - uAct.z + 0.5) - 0.6) / (uAct.w + 1.1), g = (5.0 * k[i].a + K * w[i]) * (1.0 - 2.0 * uAct.x * hump(x) * h[i]) / (1.0 + uAct.y * rnd(q[i], vec2(0.2629, 0.7435)).w);
     float u = r[i] * (band ? clamp(-z[i] / uEdge.y, 0.001, 1.0) : 1.0) / 0.1, t = clamp(u, 0.0, 1.0); t = t * t * (3.0 - 2.0 * t); Q[i] = g * t * t; }
+  vec2 stamp = vec2(0.0);
+  if (uFlowParams.y > 0.0) stamp = texelFetch(uTS,c,0).xy;
   bool rim = -2.0 * uEdge.y < z[0] && inside && uEdge.x > 0.0; float P[4];
   for (int i = 0; i < 4; i++) { float sg = (i & 1) == 0 ? -1.0 : 1.0, dz = i < 2 ? gz.x : gz.y, dr = i < 2 ? gr.x : gr.y;
     float F = 50.0 * uSct.x * min(1.0, 5.0 * (r[0] + r[i+1])) * (Q[0] - Q[i+1]) / (Q[0] + Q[i+1] + 0.01) + (rim ? sg * 10.0 * dz : 0.0) - sg * 10.0 * uSct.w * dr;
     // Bias outgoing wet pigment along each lattice edge before the existing flux limiter.
     F += 10.0 * dot(uGravity, vec2(q[i+1] - c)) * clamp(r[0], 0.0, 1.0);
+    // A wetter front pushes pigment into a damp, already painted neighbour.
+    if (stamp.y > 0.0 && r[0] > r[i+1] && r[i+1] > 0.02) {
+      // TS wraps every 64 seconds, storing 1/32 s units plus a fractional channel.
+      vec2 prior = texelFetch(uTS,q[i+1],0).xy;
+      float lag = mod(dot(stamp-prior,vec2(1.0,1.0/1024.0))/32.0+32.0,64.0)-32.0;
+      float later = prior.y > 0.0 ? smoothstep(1.0/60.0,0.2,lag) : 0.0;
+      float front = max(0.0,r[0]-r[i+1]) / (0.01+r[0]+r[i+1]);
+      float dampPaint = smoothstep(0.02,0.25,r[i+1]) * (1.0-smoothstep(0.6,1.4,r[i+1])) * k[i+1].a;
+      F += 24.0 * uFlowParams.y * front * dampPaint * later;
+    }
+    F *= uFlowParams.x;
     float damp = clamp(max(1.0 - uSct.y * (h[0] - h[i+1]) - uSct.z * rnd(q[i+1], vec2(0.2629, 0.7435)).x, 2.0 * r[0]), 0.0, 1.0);
     P[i] = max(0.0, f * F * damp * min(1.0, pow(max(0.6 * (r[0] + r[i+1]), 0.0), 10.0))); }
   o = vec4(P[0], P[1], P[2], P[3]) / max(1.0, max(max(P[0], P[1]), max(P[2], P[3]))); }`;
-  const FS_COLLIDE = HEAD + `uniform sampler2D uV, uC, uR, uF, uS, uRnd, uPaper, uLive; uniform vec2 uEdge, uDry; uniform vec4 uOff;
+  const FS_COLLIDE = HEAD + `uniform sampler2D uV, uC, uR, uF, uS, uRnd, uPaper, uLive; uniform vec2 uEdge, uDry; uniform vec4 uOff, uMedium;
 layout(location=0) out vec4 oV; layout(location=1) out vec4 oC; layout(location=2) out vec4 oR;
 ` + NEAR + MIX + `
 const float DT = 1.0 / 60.0;
@@ -268,7 +290,11 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   // 물: 젖은 곳끼리, 마른 종이로, 증발
   float kw = DT * 10.0 * min(pow(max(R, 0.0), 0.6), 1.0), kd = max(1.0 - R, 0.0) * DT, r1 = R;
   for (int i = 0; i < 4; i++) { float d = r[i] - R; if (r[i] > 0.0) r1 += d * kw; r1 += kd * d * (uDry.x + uDry.y * fiber(c, N4[i])); }
-  float r2 = max(r1 / (1.0 + 5.0 * DT * 0.1 * pow(max(r1 * f, 0.0), 5.0)), 0.0), nr = R + f * (min(r2, 10.0) - R); oR = vec4(nr);
+  // uMedium: absorption, drying rate, mobility, sediment retention.
+  float tooth = 0.0;
+  if (uMedium.x > 0.0 || uMedium.w > 0.0) tooth = 1.0 - fiber(c,ivec2(0));
+  r1 /= 1.0 + DT * uMedium.x * (0.5 + tooth);
+  float r2 = max(r1 / (1.0 + 5.0 * DT * 0.1 * uMedium.y * pow(max(r1 * f, 0.0), 5.0)), 0.0), nr = R + f * (min(r2, 10.0) - R); oR = vec4(nr);
   // 속도
   vec2 d = V.xy * DT; d *= min(0.9 / (length(d) + 0.001), 1.0);
   vec2 u = V.xy - d.x * (d.x > 0.0 ? V.xy - v[0].xy : v[1].xy - V.xy) - d.y * (d.y > 0.0 ? V.xy - v[2].xy : v[3].xy - V.xy);
@@ -296,10 +322,16 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     if (gap) lim = min(lim, max(-0.555556 * 0.5 * (min(v[0].z, v[1].z) + min(v[2].z, v[3].z)), 0.0)); }
   float ap = clamp(f > 0.0 ? ae * lim : ae, 0.0, 1.0);
   // 속도를 따라 안료가 옮겨간다
-  vec2 uc = V.xy * 0.1 * min(min(clamp(r[0], 0.0, 1.0), clamp(r[1], 0.0, 1.0)), min(clamp(r[2], 0.0, 1.0), clamp(r[3], 0.0, 1.0))); uc *= min(0.7 / (length(uc) + 1e-6), 1.0);
+  vec2 uc = V.xy * 0.1 * uMedium.z * min(min(clamp(r[0], 0.0, 1.0), clamp(r[1], 0.0, 1.0)), min(clamp(r[2], 0.0, 1.0), clamp(r[3], 0.0, 1.0))); uc *= min(0.7 / (length(uc) + 1e-6), 1.0);
   vec4 p0 = vec4(C.rgb * C.a, C.a), pv[4]; for (int i = 0; i < 4; i++) pv[i] = vec4(k[i].rgb * k[i].a, k[i].a);
   vec4 pm = p0 - uc.x * (uc.x > 0.0 ? p0 - pv[0] : pv[1] - p0) - uc.y * (uc.y > 0.0 ? p0 - pv[2] : pv[3] - p0); float aa = clamp(pm.a, 0.0, 1.0); vec3 ca = pm.a > 0.0 ? pm.rgb / pm.a : nc;
-  float s = ap + aa > 0.0 ? aa / (ap + aa) : 0.0; oC = vec4(clamp(mix(nc, ca, s), 0.0, 1.0), clamp(mix(ap, aa, s), 0.0, 1.0)); }`;
+  float s = ap + aa > 0.0 ? aa / (ap + aa) : 0.0; oC = vec4(clamp(mix(nc, ca, s), 0.0, 1.0), clamp(mix(ap, aa, s), 0.0, 1.0));
+  // Retain pigment in paper hollows as the wash loses activity.
+  if (uMedium.w > 0.0 && C.a > 0.0 && R > 0.0 && f > 0.0) {
+    float hold = uMedium.w * tooth * (1.0 - 0.75 * f);
+    oC = mix(oC, C, hold);
+  }
+}`;
 
   const FS_KEEP = HEAD + `uniform sampler2D uV, uR; uniform ivec2 uAt; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy) + uAt; o = vec4(texelFetch(uV, p, 0).zw, texelFetch(uR, p, 0).r, 1.0); }`;
   const FS_COMBINE = HEAD + `uniform sampler2D uA, uB; uniform ivec2 uA0, uB0; out vec4 o;
@@ -485,6 +517,9 @@ void main() {
     }
     studioTip = replaceMaterial(studioTip,set?.material?.tip);
     studioPaper = replaceMaterial(studioPaper,set?.material?.paper);
+    medium = wcMediumParams(set?.medium);
+    FREEZE = medium.seconds;
+    LIFE = Math.round(FREEZE * 60);
     spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set);
     if (studioTip) spec = { ...spec, type:1, stamp:'studio', spaceX:spec.type === 1 ? spec.spaceX : WC_SPECS.round.spaceX };
     held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; copies = [null, ...maps].map(m => ({ m, id: ++ids, head: true, gen }));
@@ -618,7 +653,7 @@ void main() {
     gl.enable(gl.SCISSOR_TEST); const wipeTile = a => { const h = TILE / 2; gl.scissor(a.i * h, a.j * h, h, h); wipe(T.f.F); };
     dead.forEach(wipeTile); dead = []; for (const a of tiles.values()) { if (a.cnt < 1) { wipeTile(a); a.cnt = 4; } else a.cnt -= count; }
     gl.disable(gl.SCISSOR_TEST); corners(); const L = strips(), d = new Float32Array(L.length * 14); L.forEach((c, i) => d.set([...c.x, ...c.y, ...c.t, c.r1, c.r2], i * 14));
-    gl.bindFramebuffer(gl.FRAMEBUFFER, T.f.F); gl.viewport(0, 0, T.fw, T.fh); gl.useProgram(pr.fresh.p); gl.uniform2f(pr.fresh.u.uRes, W, H); gl.uniform1f(pr.fresh.u.uNow, t); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.TL); gl.uniform1i(pr.fresh.u.uTile, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.f.F); gl.viewport(0, 0, T.fw, T.fh); gl.useProgram(pr.fresh.p); gl.uniform2f(pr.fresh.u.uRes, W, H); gl.uniform1f(pr.fresh.u.uNow, t); gl.uniform1f(pr.fresh.u.uLifetime, FREEZE); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.TL); gl.uniform1i(pr.fresh.u.uTile, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(strip); gl.drawElementsInstanced(gl.TRIANGLES, strip.n, gl.UNSIGNED_SHORT, 0, L.length); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
 
@@ -627,8 +662,8 @@ void main() {
     const s = spec, common = { uRnd: rndTex, uPaper: studioPaper || paperTex };
     for (let i = 0; i < count; i++) {
       tick++; const off = [0, 1, 2, 3].map(() => Math.random());
-      pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, ...common }, u => { gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
-      pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
+      pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uTS: T.TS, ...common }, u => { gl.uniform2f(u.uFlowParams, medium.mobility, medium.backrun); gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
+      pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform4f(u.uMedium, medium.absorb, medium.speed, medium.mobility, medium.sediment); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
       flipAll(); stale = true;
     }
     gl.disable(gl.SCISSOR_TEST); shown = false;

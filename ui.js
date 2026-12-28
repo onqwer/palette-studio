@@ -441,5 +441,5 @@ $('penLogShare').onclick = () => {
 {
   const pct = v => Math.round(v * 100) + '%', sign = v => (v > 0 ? '+' : '') + v;
   const F = { bsSpacing: pct, bsGrainScale: pct, optCurve: v => v.toFixed(2), adHue: v => sign(v) + '°', adBlur: v => v + 'px', lyBrightness: sign, lyContrast: sign, lyAdj0: sign, lyAdj1: sign, lyAdj2: sign, adSat: sign, adLight: sign, adContrast: sign };
-  for (const el of document.querySelectorAll('input[type=range]')) if (!el.closest('label')?.querySelector('[id$="Val"], .rv')) rangeValue(el, F[el.id]);
+  for (const el of document.querySelectorAll('input[type=range]')) if (el.id !== 'wcDegrees' && !el.closest('label')?.querySelector('[id$="Val"], .rv')) rangeValue(el, F[el.id]);
 }
