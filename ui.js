@@ -397,7 +397,7 @@
     return null;
   };
   document.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'mouse') return;
+    if (e.pointerType === 'mouse' || e.target.closest('.bi-sel-wrap, #toolrail, #optBrushSet')) return;
     const el = tapTarget(e.target);
     if (el) downs.set(e.pointerId, { el, x: e.clientX, y: e.clientY, t: performance.now() });
   }, true);

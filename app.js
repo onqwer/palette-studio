@@ -2767,12 +2767,18 @@ function selectTool(t) {
   if (!$('panelBrush').classList.contains('hidden')) { if (BRUSH_TOOLS.has(t)) buildBrushList(); else closePanels(); }
   requestRender();
 }
-document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => selectTool(b.dataset.tool));
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => {
+  const t = b.dataset.tool;
+  if (t === tool && BRUSH_TOOLS.has(t) &&
+      ['panelBrush','panelBrushSet'].some(id => !$(id).classList.contains('hidden'))) return closePanels();
+  if (t === tool && ['select','move','text'].includes(t)) return $('toolOpts').classList.toggle('hidden');
+  selectTool(t);
+});
 $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.14';
+const APP_VERSION = '0.1.15';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();

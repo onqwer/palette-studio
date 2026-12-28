@@ -4,8 +4,8 @@
 
 var BrushIcons = (() => {
 
-  const THUMB_PX   = 44;
-  const ITEM_MIN_W = 68;
+  const THUMB_PX   = 80;
+  const ITEM_MIN_W = 96;
 
   const TIP_LABEL = {
     round: '둥근 끝', chalk: '분필', charcoal: '목탄', bristle: '붓털',
@@ -48,7 +48,7 @@ var BrushIcons = (() => {
 .bi-sel-btn:hover { background: var(--panel2, #f3f1f1); }
 .bi-sel-btn.bi-open { border-color: var(--accent, #2e74d4); }
 .bi-sel-thumb {
-  width: ${THUMB_PX}px; height: ${THUMB_PX}px;
+  width: 40px; height: 40px;
   border-radius: 4px; flex: none; display: block;
   background: #fff; image-rendering: crisp-edges;
 }
@@ -58,20 +58,32 @@ var BrushIcons = (() => {
   transition: transform .15s; flex: none;
 }
 .bi-sel-btn.bi-open .bi-arrow { transform: rotate(180deg); }
-.bi-grid[hidden] { display:none }
-.bi-library { grid-column:1/-1; display:grid; grid-template-columns:repeat(auto-fill,minmax(56px,1fr)); gap:4px; min-width:0 }
-.bi-library input { position:sticky; top:0; z-index:1; grid-column:1/-1; width:100%; min-width:0; box-sizing:border-box; padding:8px; font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:6px }
-.bi-library .bi-item { width:100%; padding:4px 2px; min-height:80px }
-.bi-library .bi-item-label { max-width:100%; overflow-wrap:anywhere; word-break:normal }
-.bi-library .bi-item[hidden] { display:none }
-.bi-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(${ITEM_MIN_W}px, 1fr));
-  gap: 4px; padding: 6px;
-  background: var(--panel2, #f3f1f1);
-  border: 1px solid var(--line, #dcdcdc); border-radius: 6px;
-  max-height: 300px; overflow-y: auto; margin-top: 2px;
+.bi-dialog {
+  position:fixed; inset:0; margin:auto; padding:0; border:1px solid var(--line);
+  width:min(94vw,1120px); height:min(90vh,960px); height:min(90dvh,960px);
+  max-width:96vw; max-height:94vh; border-radius:18px; overflow:hidden;
+  background:var(--panel); color:var(--text); box-shadow:0 18px 70px #0004;
 }
+.bi-dialog[open] {display:flex; flex-direction:column}
+.bi-dialog::backdrop {background:#10162482}
+.bi-head,.bi-filter {display:flex; gap:8px; align-items:center; padding:10px 16px; flex:none}
+.bi-head {justify-content:space-between; font-size:18px; padding-bottom:0}
+.bi-head button,.bi-filter button {min-height:44px; min-width:44px; padding:0 14px; border-radius:9px; font-size:14px}
+.bi-filter {flex-wrap:wrap; border-bottom:1px solid var(--line)}
+.bi-filter button[aria-pressed=true] {background:var(--accent); color:white}
+.bi-filter input {flex:1 1 180px; min-width:0; height:44px; padding:0 12px; color:inherit; background:var(--panel2); border:1px solid var(--line); border-radius:9px; font-size:16px; user-select:text; -webkit-user-select:text}
+.bi-dialog .bi-item[hidden],.bi-library[hidden],.bi-grid[hidden] {display:none}
+.bi-library {display:contents}
+.bi-grid {
+  display:grid; flex:1; min-height:0; align-content:start;
+  grid-template-columns:repeat(auto-fill,minmax(${ITEM_MIN_W}px,1fr));
+  gap:8px; padding:14px; overflow-y:auto; touch-action:pan-y; overscroll-behavior:contain;
+  background:var(--panel2); -webkit-overflow-scrolling:touch;
+}
+.bi-dialog .bi-item {width:100%; min-height:128px; background:var(--panel); padding:6px 2px; font-size:13px}
+.bi-dialog .bi-item-label {max-width:100%; overflow-wrap:anywhere; word-break:normal}
+.bi-dialog .bi-item-thumb {image-rendering:auto}
+.bi-grid small {grid-column:1/-1; color:var(--muted); padding:5px}
 .bi-item {
   display: flex; flex-direction: column;
   align-items: center; justify-content: flex-start;
@@ -247,26 +259,18 @@ var BrushIcons = (() => {
 
   const previews = new Map();
   async function showLibrary(grid, kind, sel) {
-    if (!sel.chooseMaterial || !_brush || _brush.vec || grid.querySelector('.bi-library')) return;
-    const tip = kind === 'tip', choose = sel.chooseMaterial, target = _brush;
+    if (!sel.chooseMaterial || !(sel.vectorBrush || _brush) || grid.querySelector('.bi-library')) return;
+    const tip = kind === 'tip', choose = sel.chooseMaterial, target = sel.vectorBrush || _brush;
     const list = document.createElement('div');
     list.className = 'bi-library';
-    const search = document.createElement('input');
-    search.type = 'search';
-    search.placeholder = '앱 브러시 이름 검색';
-    search.setAttribute('aria-label', search.placeholder);
+    const search = grid.closest('dialog').querySelector('input');
     const status = document.createElement('small');
-    status.style.gridColumn = '1/-1';
-    list.append(search, status);
-    grid.insertBefore(list,grid.querySelector('.bi-item[data-value="png"]') || null);
+    status.setAttribute('aria-live','polite');
+    list.append(status);
+    grid.append(list);
     grid.scrollTop = 0;
-    const filter = () => {
-      const q = search.value.trim().toLowerCase();
-      for (const el of list.querySelectorAll('button')) el.hidden = !el.textContent.toLowerCase().includes(q);
-    };
-    search.oninput = filter;
     status.textContent = '앱 브러시 불러오는 중…';
-    let count = 0;
+
     for (const src of BRUSHES.slice()) {
       if (!list.isConnected || choose !== sel.chooseMaterial) return;
       if (src.vec || src === target) continue;
@@ -288,24 +292,23 @@ var BrushIcons = (() => {
         e.stopPropagation();
         if (list.inert) return;
         list.inert = true;
-        grid.hidden = true;
-        const btn = grid.previousElementSibling;
-        btn.classList.remove('bi-open'); btn.setAttribute('aria-expanded', 'false');
+        grid.closest('dialog').close();
         try { await choose(src); }
         catch (err) { console.warn(err); toast('브러시 모양 또는 질감을 적용하지 못했어요'); }
         finally { list.inert = false; }
       };
-      list.appendChild(item); count++;
+      list.appendChild(item);
     }
-    status.textContent = '앱 브러시 · ' + count;
+    list.dataset.ready='true';
+    grid.filterItems(false);
   }
   function _updateGrid(sel, kind) {
-    const wrap = document.getElementById('bi-wrap-' + kind);
+    const wrap = document.getElementById((sel.vectorBrush ? 'bi-vector-' : 'bi-wrap-') + kind);
     if (!wrap) return;
     const grid = wrap.querySelector('.bi-grid');
     if (!grid) return;
 
-    const origCanvas = kind === 'tip' ? (_brush && _brush.shape) : (_brush && _brush.grainTex);
+    const origCanvas = sel.vectorBrush ? null : (kind === 'tip' ? _brush?.shape : _brush?.grainTex);
     const labelMap   = kind === 'tip' ? TIP_LABEL : TEX_LABEL;
     const thumbFn    = kind === 'tip' ? _tipThumb  : _texThumb;
     const currentVal = sel.value;
@@ -317,25 +320,23 @@ var BrushIcons = (() => {
 
       const label = (labelMap[val] || opt.textContent).replace(' (생성)', '').replace('…', '').trim();
 
-      const capturedOrig = _brush?._file ? (kind === 'tip' ? _brush._file.shape : _brush._file.grainTex) : origCanvas;
+      const capturedOrig = !sel.vectorBrush && _brush?._file ? (kind === 'tip' ? _brush._file.shape : _brush._file.grainTex) : origCanvas;
       const item = _makeItem(val, label, () => thumbFn(val, capturedOrig));
       item.onclick = function (e) {
         e.stopPropagation();
+        grid.closest('dialog').close();
         sel.value = val;
         sel.dispatchEvent(new Event('change', { bubbles: true }));
-        grid.hidden = true;
-        const btn = wrap.querySelector('.bi-sel-btn');
-        if (btn) { btn.classList.remove('bi-open'); btn.setAttribute('aria-expanded', 'false'); }
       };
       grid.appendChild(item);
     }
 
-    if (!grid.hidden) showLibrary(grid, kind, sel);
+    if (grid.closest('dialog').open) { showLibrary(grid, kind, sel); grid.filterItems(); }
     _updateSelection(sel, kind);
   }
 
   function _updateSelection(sel, kind) {
-    const wrap = document.getElementById('bi-wrap-' + kind);
+    const wrap = document.getElementById((sel.vectorBrush ? 'bi-vector-' : 'bi-wrap-') + kind);
     if (!wrap) return;
     const grid     = wrap.querySelector('.bi-grid');
     const selThumb = wrap.querySelector('.bi-sel-thumb');
@@ -345,7 +346,7 @@ var BrushIcons = (() => {
     const currentVal = sel.value;
     const labelMap   = kind === 'tip' ? TIP_LABEL : TEX_LABEL;
     const thumbFn    = kind === 'tip' ? _tipThumb  : _texThumb;
-    const origCanvas = kind === 'tip' ? (_brush && _brush.shape) : (_brush && _brush.grainTex);
+    const origCanvas = sel.vectorBrush ? null : (kind === 'tip' ? _brush?.shape : _brush?.grainTex);
 
     for (const item of grid.querySelectorAll('.bi-item')) {
       const isActive = item.dataset.value === currentVal;
@@ -374,7 +375,7 @@ var BrushIcons = (() => {
 
   function _buildPicker(sel, kind, title) {
 
-    if (document.getElementById('bi-wrap-' + kind)) { _updateGrid(sel, kind); return; }
+    if (document.getElementById((sel.vectorBrush ? 'bi-vector-' : 'bi-wrap-') + kind)) { _updateGrid(sel, kind); return; }
 
     const parentLabel = sel.closest('label') || sel.parentElement;
     if (parentLabel && parentLabel.tagName === 'LABEL') parentLabel.classList.add('bi-orig-label');
@@ -390,12 +391,12 @@ var BrushIcons = (() => {
 
     const wrap = document.createElement('div');
     wrap.className = 'bi-sel-wrap';
-    wrap.id = 'bi-wrap-' + kind;
+    wrap.id = (sel.vectorBrush ? 'bi-vector-' : 'bi-wrap-') + kind;
 
     const selBtn = document.createElement('button');
     selBtn.className = 'bi-sel-btn';
     selBtn.setAttribute('aria-expanded', 'false');
-    selBtn.setAttribute('aria-haspopup', 'listbox');
+
     selBtn.setAttribute('aria-label', title + ' 선택');
 
     const selThumb = document.createElement('canvas');
@@ -418,42 +419,56 @@ var BrushIcons = (() => {
     grid.className = 'bi-grid';
     grid.setAttribute('role', 'listbox');
     grid.setAttribute('aria-label', title + ' 목록');
-    grid.hidden = true;
-
-    selBtn.onclick = () => {
-      const isOpen = !grid.hidden;
-      grid.hidden = isOpen;
-      if (!isOpen) showLibrary(grid, kind, sel);
-      selBtn.classList.toggle('bi-open', !isOpen);
-      selBtn.setAttribute('aria-expanded', String(!isOpen));
+    const dialog=document.createElement('dialog');
+    dialog.className='bi-dialog';
+    dialog.setAttribute('aria-label',title+' 선택');
+    dialog.innerHTML='<div class="bi-head"><strong></strong><button type="button" autofocus>닫기</button></div>'+
+      '<div class="bi-filter"><button type="button">앱 브러시</button><button type="button">기본 · 저장 · PNG</button><input type="search" placeholder="이름 검색" aria-label="이름 검색"></div>';
+    dialog.querySelector('strong').textContent='브러시 '+title+' 선택';
+    const [library,other]=dialog.querySelectorAll('.bi-filter button');
+    const search=dialog.querySelector('input');
+    if (sel.vectorBrush) other.textContent='기본 · 저장';
+    let browse=true;
+    grid.filterItems=(reset=true)=>{
+      const q=search.value.trim().toLowerCase(), list=grid.querySelector('.bi-library');
+      library.setAttribute('aria-pressed',String(browse));
+      other.setAttribute('aria-pressed',String(!browse));
+      if (list) list.hidden=!browse;
+      let count=0;
+      for (const item of grid.querySelectorAll('.bi-item')) {
+        item.hidden=(item.parentElement===list)!==browse || !item.textContent.toLowerCase().includes(q);
+        if (!item.hidden) count++;
+      }
+      if (list?.dataset.ready) list.querySelector('small').textContent=count ? '앱 브러시 · '+count : '검색 결과가 없습니다';
+      let empty=grid.querySelector('.bi-empty');
+      if (!empty) { empty=document.createElement('small'); empty.className='bi-empty'; empty.textContent='검색 결과가 없습니다'; grid.append(empty); }
+      empty.hidden=browse || count>0;
+      if (reset) grid.scrollTop=0;
     };
-
-    wrap.appendChild(selBtn);
-    wrap.appendChild(grid);
+    function switchTab(next) { browse=next; search.value=''; grid.filterItems(); }
+    library.onclick=()=>switchTab(true);
+    other.onclick=()=>switchTab(false);
+    search.oninput=()=>grid.filterItems();
+    dialog.querySelector('.bi-head button').onclick=()=>dialog.close();
+    dialog.onclick=e=>{if(e.target===dialog) dialog.close();};
+    dialog.onkeydown=e=>e.stopPropagation();
+    dialog.onclose=()=>{selBtn.setAttribute('aria-expanded','false');selBtn.classList.remove('bi-open');};
+    selBtn.setAttribute('aria-haspopup','dialog');
+    selBtn.onclick=()=>{
+      dialog.showModal();
+      showLibrary(grid,kind,sel);
+      switchTab(!!grid.querySelector('.bi-library'));
+      selBtn.setAttribute('aria-expanded','true');
+      selBtn.classList.add('bi-open');
+    };
+    dialog.append(grid);
+    wrap.append(selBtn,dialog);
     row.appendChild(wrap);
 
     const ref = parentLabel || sel;
     ref.insertAdjacentElement('afterend', row);
 
     _updateGrid(sel, kind);
-  }
-
-  let _outsideListenerAdded = false;
-  function _addOutsideListener() {
-    if (_outsideListenerAdded) return;
-    _outsideListenerAdded = true;
-    document.addEventListener('click', e => {
-      for (const kind of ['tip', 'tex']) {
-        const wrap = document.getElementById('bi-wrap-' + kind);
-        if (!wrap) continue;
-        const grid = wrap.querySelector('.bi-grid');
-        const btn  = wrap.querySelector('.bi-sel-btn');
-        if (grid && !grid.hidden && !wrap.contains(e.target)) {
-          grid.hidden = true;
-          if (btn) { btn.classList.remove('bi-open'); btn.setAttribute('aria-expanded', 'false'); }
-        }
-      }
-    }, true);
   }
 
   function sync(b) {
@@ -473,7 +488,7 @@ var BrushIcons = (() => {
 
     _buildPicker(tipSel, 'tip', '모양');
     _buildPicker(texSel, 'tex', '질감');
-    _addOutsideListener();
+
 
     const mo = new MutationObserver(mutations => {
       let tipChanged = false, texChanged = false;
@@ -488,7 +503,7 @@ var BrushIcons = (() => {
     mo.observe(texSel, { childList: true });
   }
 
-  return { sync, init };
+  return { sync, init, buildPicker: _buildPicker };
 })();
 
 if (document.readyState === 'loading') {
