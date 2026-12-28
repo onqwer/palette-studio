@@ -2778,7 +2778,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.16';
+const APP_VERSION = '0.1.17';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -3856,6 +3856,79 @@ function setPaper(patch) { doc.paper = { id: '', strength: 0.35, scale: 1, ...(d
 $('paperSel').onchange = e => setPaper({ id: e.target.value });
 $('paperStr').oninput = e => setPaper({ strength: parseFloat(e.target.value) });
 $('paperScale').oninput = e => setPaper({ scale: parseFloat(e.target.value) });
+
+const wcGravityVector = (() => {
+  const mode = $('wcMode'), power = $('wcPower'), degrees = $('wcDegrees'), dial = $('wcDial');
+  const rad = Math.PI / 180, notice = $('wcNotice');
+  let sample = null, zero = [0, 0], epoch = 0, timer;
+  function direction() {
+    if (mode.value === 'manual') return [+degrees.value, 1];
+    if (mode.value !== 'tilt' || !sample) return [0, 0];
+    const x = sample[0] - zero[0], y = sample[1] - zero[1];
+    const rotation = screen.orientation?.angle ?? window.orientation ?? 0;
+    return [Math.atan2(y, x) / rad - rotation, Math.min(1, Math.max(0, (Math.hypot(x,y) - .03) / .97))];
+  }
+  function display() {
+    const [angle, amount] = direction(), a = (Math.round(angle) % 360 + 360) % 360;
+    $('wcPowerVal').textContent = power.value + '%';
+    $('wcArrow').style.transform = 'rotate(' + a + 'deg)';
+    $('wcArrow').style.opacity = amount ? '1' : '0';
+    $('wcReadout').textContent = amount ? a + '°' : sample ? '수평' : '감지 중…';
+  }
+  function point(e) {
+    const b = dial.getBoundingClientRect(), x = e.clientX - b.left - b.width/2, y = e.clientY - b.top - b.height/2;
+    if (Math.hypot(x,y) < 4) return;
+    degrees.value = (360 + Math.round(Math.atan2(y,x)/rad)) % 360;
+    display();
+  }
+  dial.onpointerdown = e => { dial.setPointerCapture(e.pointerId); point(e); };
+  dial.onpointermove = e => { if (dial.hasPointerCapture(e.pointerId)) point(e); };
+  degrees.oninput = power.oninput = display;
+  $('wcZero').onclick = () => { if (sample) { zero = sample; display(); } };
+  $('wcReset').onclick = () => { zero = [0,0]; display(); };
+  function sense({beta, gamma}) {
+    if (!Number.isFinite(beta) || !Number.isFinite(gamma)) return;
+    clearTimeout(timer);
+    const g = [Math.cos(beta*rad) * Math.sin(gamma*rad), Math.sin(beta*rad)];
+    sample = sample ? g.map((v,i) => sample[i]*.75 + v*.25) : g;
+    display();
+  }
+  function update() {
+    const tilt = mode.value === 'tilt';
+    $('wcGravity').hidden = mode.value === 'off';
+    $('wcSensor').hidden = !tilt;
+    degrees.hidden = dial.disabled = tilt;
+    display();
+  }
+  mode.onchange = async () => {
+    const id = ++epoch;
+    window.removeEventListener('deviceorientation', sense);
+    clearTimeout(timer); sample = null; notice.textContent = ''; update();
+    if (mode.value !== 'tilt') return;
+    function fallback() {
+      if (id !== epoch) return;
+      window.removeEventListener('deviceorientation', sense);
+      mode.value = 'off'; update();
+      notice.textContent = '기울기를 읽지 못해 자연 번짐으로 돌아왔어요. HTTPS와 동작 센서 권한을 확인하세요.';
+    }
+    try {
+      const api = window.DeviceOrientationEvent;
+      if (!api || (api.requestPermission && await api.requestPermission() !== 'granted')) return fallback();
+      if (id !== epoch) return;
+      window.addEventListener('deviceorientation', sense);
+      timer = setTimeout(fallback, 5000);
+    } catch { fallback(); }
+  };
+  update();
+  return () => {
+    const [a, amount] = direction(), gain = amount * power.value / 100;
+    if (!gain) return [0,0];
+    // Inverse view rotation/reflection, independent of zoom and translation.
+    const m = viewM.inverse(), x = Math.cos(a*rad), y = Math.sin(a*rad);
+    const dx = m.a*x + m.c*y, dy = m.b*x + m.d*y, n = Math.hypot(dx,dy);
+    return n ? [gain*dx/n, gain*dy/n] : [0,0];
+  };
+})();
 
 $('optWater').oninput = e => {
   settings.water = Number(e.target.value) / 100; if (tool === 'live') rememberBrush(); syncSliders();

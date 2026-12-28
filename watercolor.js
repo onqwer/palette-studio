@@ -222,7 +222,7 @@ vec4 rnd(ivec2 p, vec2 off) { vec2 t = vec2(p - ((p >> 8) << 8)); return texture
 float fiber(ivec2 c, ivec2 n) { ivec2 s = textureSize(uPaper, 0); vec2 d = vec2(S0 + 1); ivec2 t = ivec2(floor((vec2(float(c.x) + 0.5, d.y - float(c.y) - 0.5) * d / 1024.0 + vec2(n.x, -n.y) * d / 500.0))); return texelFetch(uPaper, ((t % s) + s) % s, 0).r; }
 `;
 
-  const FS_STREAM = HEAD + `uniform sampler2D uV, uC, uR, uF, uRnd, uPaper; uniform vec4 uAct, uSct; uniform vec2 uEdge; out vec4 o;
+  const FS_STREAM = HEAD + `uniform sampler2D uV, uC, uR, uF, uRnd, uPaper; uniform vec4 uAct, uSct; uniform vec2 uGravity; uniform vec2 uEdge; out vec4 o;
 ` + NEAR + `
 float hump(float x) { return abs(x) < 1.0 ? exp(-1.0 / (1.0 - x * x)) : 0.0; }
 void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; ivec2 q[5]; q[0] = c; for (int i = 0; i < 4; i++) q[i+1] = at(c + N4[i]);
@@ -242,6 +242,8 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; ive
   bool rim = -2.0 * uEdge.y < z[0] && inside && uEdge.x > 0.0; float P[4];
   for (int i = 0; i < 4; i++) { float sg = (i & 1) == 0 ? -1.0 : 1.0, dz = i < 2 ? gz.x : gz.y, dr = i < 2 ? gr.x : gr.y;
     float F = 50.0 * uSct.x * min(1.0, 5.0 * (r[0] + r[i+1])) * (Q[0] - Q[i+1]) / (Q[0] + Q[i+1] + 0.01) + (rim ? sg * 10.0 * dz : 0.0) - sg * 10.0 * uSct.w * dr;
+    // Bias outgoing wet pigment along each lattice edge before the existing flux limiter.
+    F += 10.0 * dot(uGravity, vec2(q[i+1] - c)) * clamp(r[0], 0.0, 1.0);
     float damp = clamp(max(1.0 - uSct.y * (h[0] - h[i+1]) - uSct.z * rnd(q[i+1], vec2(0.2629, 0.7435)).x, 2.0 * r[0]), 0.0, 1.0);
     P[i] = max(0.0, f * F * damp * min(1.0, pow(max(0.6 * (r[0] + r[i+1]), 0.0), 10.0))); }
   o = vec4(P[0], P[1], P[2], P[3]) / max(1.0, max(max(P[0], P[1]), max(P[2], P[3]))); }`;
@@ -621,10 +623,11 @@ void main() {
     gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
 
     align(); sync(1 - T.i.V); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
+    const gravity = typeof wcGravityVector === "function" ? wcGravityVector() : [0, 0];
     const s = spec, common = { uRnd: rndTex, uPaper: studioPaper || paperTex };
     for (let i = 0; i < count; i++) {
       tick++; const off = [0, 1, 2, 3].map(() => Math.random());
-      pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, ...common }, u => { gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
+      pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, ...common }, u => { gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
       pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
       flipAll(); stale = true;
     }

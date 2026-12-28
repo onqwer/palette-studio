@@ -11,7 +11,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=0.1.16">
+<link rel="stylesheet" href="style.css?v=0.1.17">
 <title>Palette Studio</title>
 </head>
 <body>
@@ -153,6 +153,17 @@
 <details class="menu-fold hidden" id="bsWater"><summary>수채화</summary>
 <div class="btns col">
     <label>수채 물의 양 <span id="optWaterVal">100%</span><input type="range" id="optWater" min="0" max="100" step="1" value="100"></label>
+    <label>번짐 방향 <select id="wcMode"><option value="off">자연 번짐</option><option value="manual">수동 방향</option><option value="tilt">기기 기울기</option></select></label>
+    <div id="wcGravity" hidden>
+      <label>중력 강도 <span id="wcPowerVal">50%</span><input type="range" id="wcPower" min="0" max="100" value="50"></label>
+      <div style="display:flex;align-items:center;gap:12px;margin:8px 0">
+        <button type="button" id="wcDial" aria-label="번짐 방향 조절" style="flex:0 0 76px;width:76px;height:76px;border:1px solid currentColor;border-radius:50%;touch-action:none;padding:0"><span id="wcArrow" style="display:block;font-size:32px">→</span></button>
+        <span id="wcReadout"></span>
+      </div>
+      <input id="wcDegrees" type="range" min="0" max="359" value="90" aria-label="번짐 각도">
+      <div id="wcSensor" hidden><div class="row-btns"><button id="wcZero">기준점 설정</button><button id="wcReset">초기화</button></div></div>
+    </div>
+    <small id="wcNotice" role="status"></small>
     <small id="waterState"></small>
     <div class="row-btns"><button id="acDryWater">말리기</button><button id="acWetWater">다시 적시기</button></div>
 </div>
@@ -542,13 +553,13 @@
 </script>
 <script src="look.js"></script>
 <script src="artfile.js"></script>
-<script src="procgen.js?v=0.1.16"></script>
+<script src="procgen.js?v=0.1.17"></script>
 <script src="brushio.js"></script>
 <script src="palettes.js"></script>
 <script src="glstroke.js"></script>
 <script src="livebrush.js"></script>
 <script src="brushpack.js"></script>
-<script src="watercolor.js"></script>
+<script src="watercolor.js?v=0.1.17"></script>
 <script src="mixer.js"></script>
 <script src="oil.js"></script>
 <script src="ribbon.js"></script>
@@ -558,11 +569,11 @@
 <script src="penlog.js"></script>
 <script src="vector.js"></script>
 <script src="jpgenc.js"></script>
-<script src="app.js?v=0.1.16"></script>
+<script src="app.js?v=0.1.17"></script>
 <script src="atelierlib.js"></script>
 <script src="vectrim.js"></script>
 <script src="swatch.js"></script>
-<script src="veclayer.js?v=0.1.16"></script>
+<script src="veclayer.js?v=0.1.17"></script>
 <script src="gallery.js"></script>
 <script src="tools.js"></script>
 <script src="liquify.js"></script>
@@ -574,12 +585,12 @@
 <script src="aids.js"></script>
 <script src="axissnap.js"></script>
 <script src="touchkey.js"></script>
-<script src="ui.js?v=0.1.16"></script>
+<script src="ui.js?v=0.1.17"></script>
 <script src="pcurve.js"></script>
 <script src="brushctl.js"></script>
 <script src="brushlib.js"></script>
 <script src="brushdial.js"></script>
-<script src="brushicons.js?v=0.1.16"></script>
+<script src="brushicons.js?v=0.1.17"></script>
 <script src="pentool.js"></script>
 </body>
 </html>
