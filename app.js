@@ -2778,7 +2778,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.17';
+const APP_VERSION = '0.1.18';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -2946,7 +2946,11 @@ function applyAtelierLook(b, tipOnly = false) {
   const f = b._file; if (!f) return;
   const selected = (b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null);
   const src = b.tipName === undefined ? (b.tipCalc ? null : f.shape || b._nativeTip) : selected;
-  const outline = ProcGen.fitTip(b.tipGeometry,src,b.tipFit);
+  const original = b.tipGeometry?.key === 'original';
+  const originalTip = original && b.tipName === undefined
+    ? f.shape || b._nativeTip || (Number.isFinite(b.hard) ? baseTip({...b,shape:null}) : null)
+    : src;
+  const outline = ProcGen.fitTip(b.tipGeometry,originalTip,b.tipFit);
   const tip = outline || selected;
   if (!outline && b.tipName === undefined) Object.assign(b, { shape: f.shape, tipRawMask: f.tipRawMask, tipW: f.tipW, tipH: f.tipH });
   else if (!tip) Object.assign(b, { shape: null, tipRawMask: null, tipW: undefined, tipH: undefined });
@@ -3128,7 +3132,7 @@ function buildShapePicker(b) {
     buildBrushList();
   };
   const fit = $('bsTipFit');
-  fit.hidden = !b.tipGeometry;
+  fit.hidden = !b.tipGeometry || b.tipGeometry.key === 'original';
   if (!fit.hidden) ProcGen.fitPicker(fit,b.tipFit,async value => {
     b.tipFit = value;
     applyAtelierLook(b,true);
@@ -3144,7 +3148,7 @@ function buildShapePicker(b) {
     applyAtelierLook(b,true);
     await persist();
     requestRender();
-  });
+  },$('bsTipEdge'));
   const pickPng = kind => new Promise(resolve => {
     const input = $('filePng'); input.value = '';
     input.oncancel = () => resolve(null);
@@ -3164,7 +3168,12 @@ function buildShapePicker(b) {
       if (!v) return buildBrushList();
       if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
       if (!b._file) BrushShelf.restore(b);
-      if (kind === 'tip') delete b.tipGeometry;
+      if (kind === 'tip') {
+        const next = ProcGen.switchTip(b.tipGeometry);
+        if (next) b.tipGeometry = next;
+        else delete b.tipGeometry;
+        if (next && v === 'orig' && !b._nativeTip) await BrushShelf.nativeTip(b);
+      }
       b[key] = v === 'orig' ? undefined : v === 'none' ? '' : v;
       applyAtelierLook(b);
       if (kind === 'tex' && b.texName && b.grainDepth == null) setBrushValue(b,'grainDepth',0.7);

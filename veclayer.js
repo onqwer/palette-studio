@@ -266,8 +266,10 @@ const VecTool = {
     fold.className='menu-fold'; fold.innerHTML='<summary>커스텀 도형</summary>';
     fold.open=!!expanded;
     fold.append(geometry); box.append(fold);
-    ProcGen.geometryPicker(geometry,o.tipGeometry,key => { this.setOpt('tipGeometry',key); this.settings(); });
-    if (o.tipGeometry && o.sharedTip) {
+    const edge = document.createElement('div');
+    box.insertBefore(edge,fold);
+    ProcGen.geometryPicker(geometry,o.tipGeometry,key => { this.setOpt('tipGeometry',key); this.settings(); },edge);
+    if (o.tipGeometry && o.tipGeometry.key !== 'original' && o.sharedTip) {
       const fit = document.createElement('label');
       ProcGen.fitPicker(fit,o.tipFit,value => this.setOpt('tipFit',value));
       fold.append(fit);
@@ -277,7 +279,7 @@ const VecTool = {
       sel.add(new Option('브러시 기본',''));
       BrushShelf.options(sel,kind);
       sel.value = o[key] || '';
-      sel.onchange = () => { this.setOpt(key,sel.value); if (kind === 'tip') this.setOpt('tipGeometry',''); this.settings(); upd(); };
+      sel.onchange = () => { this.setOpt(key,sel.value); if (kind === 'tip') this.setOpt('tipGeometry',ProcGen.switchTip(o.tipGeometry)); this.settings(); upd(); };
       row.append(label,sel); box.append(row);
       if (typeof BrushIcons !== 'undefined') {
         sel.vectorBrush=brushById(T().brushId);
@@ -287,7 +289,7 @@ const VecTool = {
           const id=await BrushShelf.save(kind,c,brushName(src));
           if (!sel.isConnected) return;
           this.setOpt(key,id);
-          if (kind==='tip') this.setOpt('tipGeometry','');
+          if (kind==='tip') this.setOpt('tipGeometry',ProcGen.switchTip(o.tipGeometry));
           this.settings(); upd();
         };
         BrushIcons.buildPicker(sel,kind,label);

@@ -208,7 +208,7 @@ function tipSpec(value) {
   const key = typeof value === 'string' ? value : value?.key;
   if (!Object.hasOwn(outlines,key)) return null;
   const num = (v, fallback, low, high) => Number.isFinite(v) ? clamp(v,low,high) : fallback;
-  return {key, w:num(value.w,100,5,100), h:num(value.h,100,5,100), angle:num(value.angle,0,-180,180)};
+  return {key, w:num(value.w,100,5,100), h:num(value.h,100,5,100), angle:num(value.angle,0,-180,180), soft:num(value.soft,0,0,100)};
 }
 // Use the same centered transform for the handles and the actual stamp.
 // Fit the rotated bounds uniformly if a corner would leave the stamp.
@@ -230,13 +230,14 @@ function geometry(value) {
     ctx.scale(256/22*fit*spec.w/100,256/22*fit*spec.h/100);
     ctx.translate(-12,-12); ctx.fillStyle='#fff';
     ctx.fill(new Path2D(outlines[spec.key][1]));
-    return canvas;
+    return softenTip(canvas,spec.soft);
   };
   return typeof value==='string' ? cached('geometry|'+value,render) : render();
 }
 // Work from the unmodified tip every time. Alpha inside its bounds includes
 // intentional holes. Transparent padding from square PNG import is not grain.
 function fitTip(key, source, mode = 'mirror') {
+  if (key?.key === 'original') return softenTip(source || geometry('circle'),key.soft);
   const outline = geometry(key);
   if (!outline || !source || mode === 'solid') return outline;
   const w = source.width, h = source.height;
@@ -311,6 +312,34 @@ function fitTip(key, source, mode = 'mirror') {
   ctx.globalCompositeOperation='source-over';
   return out;
 }
+// Approximate inward distance with two chamfer passes. Normalize to the
+// thickest part so even a narrow, rotated stamp retains an opaque core.
+function softenTip(source, amount) {
+  if (!Number.isFinite(amount) || amount <= 0) return source;
+  const {width:w,height:h}=source, stride=w+2;
+  const image=source.getContext('2d').getImageData(0,0,w,h), rgba=image.data;
+  const dist=new Float32Array(stride*(h+2)), diag=Math.SQRT2;
+  for (let y=1,i=3;y<=h;y++) for (let x=1;x<=w;x++,i+=4) {
+    if (!rgba[i]) continue;
+    const k=y*stride+x;
+    dist[k]=Math.min(dist[k-1]+1,dist[k-stride]+1,dist[k-stride-1]+diag,dist[k-stride+1]+diag);
+  }
+  let peak=0;
+  for (let y=h;y>0;y--) for (let x=w;x>0;x--) {
+    const k=y*stride+x;
+    dist[k]=Math.min(dist[k],dist[k+1]+1,dist[k+stride]+1,dist[k+stride-1]+diag,dist[k+stride+1]+diag);
+    peak=Math.max(peak,dist[k]);
+  }
+  const radius=Math.max(.5,peak-.5)*Math.min(amount,100)/100;
+  for (let y=1,i=3;y<=h;y++) for (let x=1;x<=w;x++,i+=4) {
+    if (!rgba[i]) continue;
+    const t=Math.min(1,(dist[y*stride+x]-.5)/radius);
+    rgba[i]*=t*t*(3-2*t);
+  }
+  const out=mk(w,h);
+  out.getContext('2d').putImageData(image,0,0);
+  return out;
+}
 function fitPicker(host,value,change) {
   host.replaceChildren('내부 무늬');
   const sel=document.createElement('select');
@@ -319,7 +348,11 @@ function fitPicker(host,value,change) {
   sel.onchange=()=>change(sel.value);
   host.append(sel);
 }
-function geometryPicker(host, current, onChange) {
+function switchTip(current,key='') {
+  const soft=current?.soft;
+  return soft ? {key:key || 'original',soft} : key;
+}
+function geometryPicker(host, current, onChange, edgeHost) {
   const spec=tipSpec(current);
   host.replaceChildren();
   host.className='tip-geometry';
@@ -335,7 +368,7 @@ function geometryPicker(host, current, onChange) {
     button.setAttribute('aria-pressed',String((spec?.key || '')===key));
     if (path) button.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="'+path+'"/></svg>';
     else button.textContent='기존';
-    button.onclick=()=>onChange(key);
+    button.onclick=()=>onChange(switchTip(current,key));
     row.append(button);
   }
   const storageKey='palette.tipPresets';
@@ -373,6 +406,19 @@ function geometryPicker(host, current, onChange) {
     if (name && confirm('“'+name+'” 도형을 목록에서 삭제할까요?')) write(presets().filter(p=>p.name!==name));
   };
   refresh();
+  const edge=document.createElement('label');
+  edge.className='tip-softness';
+  edge.innerHTML='<span>테두리 부드러움</span><output></output><input type="range" min="0" max="100" step="1" aria-label="테두리 부드러움">';
+  const slider=edge.querySelector('input'), percent=edge.querySelector('output');
+  slider.value=spec?.soft ?? current?.soft ?? 0;
+  percent.textContent=slider.value+'%';
+  slider.oninput=()=>{
+    percent.textContent=slider.value+'%';
+    if (spec) { spec.soft=+slider.value; draw(); }
+  };
+  slider.onchange=()=>onChange(spec ? {...spec,soft:+slider.value} : +slider.value ? {key:'original',soft:+slider.value} : '');
+  if (edgeHost) edgeHost.replaceChildren(edge);
+  else host.append(edge);
   if (!spec) return;
   const editor=document.createElement('div');
   editor.className='tip-editor';
@@ -456,5 +502,5 @@ function geometryPicker(host, current, onChange) {
 }
 const TIP_KINDS = ['round', 'chalk', 'charcoal', 'bristle', 'spatter', 'stipple', 'sponge', 'rake', 'leaf', 'grass', 'star'];
 const TEX_STYLES = ['paper', 'noise', 'canvas', 'dots'];
-return { geometry, geometryPicker, fitTip, fitPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
+return { geometry, geometryPicker, switchTip, fitTip, fitPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
 })();

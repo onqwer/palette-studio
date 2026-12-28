@@ -513,3 +513,10 @@ body.busy::after { content: ''; position: fixed; inset: 0; z-index: 119; }
 .tip-editor label input[type=range] {min-width:0; flex:1; width:0}
 .tip-editor output {text-align:right; min-width:4em; font-variant-numeric:tabular-nums}
 .tip-editor button {width:100%; min-height:40px; color:var(--accent); background:var(--panel); border-radius:7px}
+#panelBrushSet label.tip-softness, .panel label.tip-softness, label.tip-softness {
+  display:grid; grid-template-columns:1fr auto; gap:0 8px; padding:6px 0; width:100%;
+}
+.tip-softness output { font-variant-numeric:tabular-nums; color:var(--accent); }
+label.tip-softness input[type=range] {
+  grid-column:1/-1; width:100%; height:44px; margin:0; touch-action:pan-y; accent-color:var(--accent);
+}

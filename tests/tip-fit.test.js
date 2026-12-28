@@ -6,9 +6,9 @@ const code = src.slice(src.indexOf('function fitTip('),src.indexOf('function fit
 function canvas(width,height) {
   const data = new Uint8ClampedArray(width*height*4);
   const ctx = {
-    getImageData: () => ({data}),
+    getImageData: () => ({data:data.slice()}),
     createImageData: () => ({data}),
-    putImageData() {},
+    putImageData(image) { data.set(image.data); },
     drawImage() {}
   };
   return {width,height,data,getContext:()=>ctx};
@@ -16,6 +16,41 @@ function canvas(width,height) {
 const square = {};
 const fit = new Function('geometry','mk',code+';return fitTip;')(key=>key==='square'?square:null,canvas);
 const alpha = c => Array.from(c.data.filter((v,i)=>i%4===3));
+test('Switching shapes retains softness for every built-in tip and a shared mask',()=>{
+  const gen=new Function('document',src+';return ProcGen;')({
+    createElement:()=>({getContext(){return (this.buf ||= canvas(this.width,this.height)).getContext();}})
+  });
+  const shape=gen.switchTip({key:'original',soft:75},'triangle');
+  assert.deepEqual(shape,{key:'triangle',soft:75});
+  const retained=gen.switchTip(shape);
+  assert.deepEqual(retained,{key:'original',soft:75});
+  assert.equal(gen.switchTip({key:'oval',soft:0}),'');
+  const shared=canvas(33,15);
+  shared.data.fill(210);
+  for(const kind of [...gen.TIP_KINDS,'saved:png']){
+    const tip=kind==='saved:png'?shared:gen.tip(kind,7);
+    const read=c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+    const before=read(tip), after=read(gen.fitTip(retained,tip));
+    assert.ok(after.some((a,i)=>i%4===3 && a<before[i]),kind);
+    assert.ok(after.some((a,i)=>i%4===3 && a>0),kind);
+    assert.deepEqual(read(tip),before,kind);
+  }
+});
+test('Edge softness fades inward without changing the source or filling holes',()=>{
+  const c=canvas(11,11);
+  c.data.fill(255);
+  const render=soft=>fit({key:'original',soft},c);
+  assert.equal(render(0),c);
+  const half=alpha(render(50)), full=alpha(render(100));
+  assert.ok(full[55]<half[55] && half[55]<255);
+  assert.ok(full[55]<full[57] && full[57]<full[60]);
+  assert.equal(full[60],255);
+  assert.equal(full[55],full[65]);
+  assert.deepEqual(alpha(render(150)),full);
+  assert.ok(alpha(c).every(a=>a===255));
+  c.data[60*4+3]=0;
+  assert.equal(alpha(render(75))[60],0);
+});
 test('Mirror preserves every original sample including holes and repeats the edges',()=>{
   const c=canvas(6,2), rows=[10,100,0,30,250,20,20,250,30,0,100,10];
   rows.forEach((a,i)=>c.data[4*i+3]=a);
