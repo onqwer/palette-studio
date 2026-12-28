@@ -55,7 +55,7 @@ vec4 q8(vec3 c, float a) { return vec4(roundEven(clamp(c, 0.0, 1.0) * 255.0), mi
   const STAMP = HEAD + `
 uniform sampler2D uFg, uHt, uPick, uLoad, uBase, uTip, uFib;
 uniform ivec2 uO, uDoc; uniform vec2 uC, uSm; uniform vec3 uRot;   // uRot = 회전 cos·sin, 뒤집기
-uniform float uS, uPress, uSplit, uTilt, uAlt, uAz, uBrush, uThick; uniform int uLock;
+uniform float uS, uPress, uSplit, uTilt, uAlt, uAz, uBrush, uThick; uniform int uLock, uDryLayer;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oH;` + MIXF + `
 void main() {
   ivec2 q = ivec2(gl_FragCoord.xy), d = q + uO; bool on = all(greaterThanEqual(d, ivec2(0))) && all(lessThan(d, uDoc));
@@ -81,6 +81,11 @@ void main() {
   float ac = uLock > 0 ? (F.a > 0.0 ? 1.0 : 0.0) : F.a, base = 0.2 * ac + cA, dn = w * dens(ink.a), D = dens(ac) * base + dn;
   vec4 o = q8(mixRGB(F.rgb, ink.rgb, dn / (D + 1e-6)), 1.0 - exp2(-1.442695 * D / (w + base + 1e-6)));
   oC = vec4(o.rgb, uLock > 0 ? F.a : max(o.a, F.a));
+  // On dry paint, composite the deposit without pigment exchange.
+  if (uDryLayer != 0) {
+    float src = dep * ink.a, alpha = src + F.a * (1.0 - src);
+    oC = vec4(mix(F.rgb, ink.rgb, uLock > 0 ? src : src / max(alpha, 1e-6)), uLock > 0 ? F.a : alpha);
+  }
   // 두께
   float sum = dep + cA, r = length(uv - 0.5), cen = 0.7 * (1.0 - sm(sat(4.0 * r - 1.0))), tgt = sum - cen * max(0.0, sum - gap);
   oH = vec4(clamp(mix(cA, tgt, h * dep / (sum + 1e-6)), 0.0, 1.0));
@@ -213,8 +218,8 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       });
       layer = l; sel = !!opt.sel; lock = !!opt.lock; sp = SPECS[opt.kind]; queue = [];
       const f = Math.fround(opt.flow), mix = ([a, b]) => (1 - f) * a + f * b;
-      fx = { kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f, mix: opt.mix, smooth: mix(sp.smooth), thick: mix(sp.thick), col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
-      const tag = [opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
+      fx = { kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f, dryLayer: !!l.oilDry, mix: l.oilDry ? 0 : opt.mix, smooth: mix(sp.smooth), thick: mix(sp.thick), col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
+      const tag = [fx.dryLayer, opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
       while (brushes.length > opt.count) freeBrush(brushes.pop()); while (brushes.length < opt.count) brushes.push(newBrush());
       if (keep) brushes.forEach(keepBrush);
       restart(); done(); return !gl.isContextLost();
@@ -242,7 +247,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     const a = pr.stamp.u, c = pr.pick.u;
     for (const [q, u] of [[pr.pick, c], [pr.stamp, a]]) { gl.useProgram(q.p); gl.uniform4fv(u.uM, M); gl.uniform2i(u.uDoc, W, H); gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1f(u.uBrush, fx.flow); }
     gl.uniform2f(a.uSm, fx.smooth, fx.fiber);
-    gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
+    gl.uniform1i(a.uDryLayer, fx.dryLayer ? 1 : 0); gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
     for (const d of queue) {
       const b = brushes[d.b || 0]; if (!b) continue;
       const X = Math.round(d.x - 0.5) + 0.5, Y = Math.round(d.y - 0.5) + 0.5;

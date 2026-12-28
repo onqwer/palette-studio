@@ -300,6 +300,15 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   float s = ap + aa > 0.0 ? aa / (ap + aa) : 0.0; oC = vec4(clamp(mix(nc, ca, s), 0.0, 1.0), clamp(mix(ap, aa, s), 0.0, 1.0)); }`;
 
   const FS_KEEP = HEAD + `uniform sampler2D uV, uR; uniform ivec2 uAt; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy) + uAt; o = vec4(texelFetch(uV, p, 0).zw, texelFetch(uR, p, 0).r, 1.0); }`;
+  const FS_COMBINE = HEAD + `uniform sampler2D uA, uB; uniform ivec2 uA0, uB0; out vec4 o;
+vec4 sampleWater(sampler2D t, ivec2 p) {
+  if (any(lessThan(p, ivec2(0))) || any(greaterThanEqual(p, textureSize(t, 0)))) return vec4(0.0);
+  return texelFetch(t, p, 0);
+}
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  o = max(sampleWater(uA, p + uA0), sampleWater(uB, p + uB0));
+}`;
   const FS_SOAK = HEAD + `uniform sampler2D uW; uniform ivec2 uAt; layout(location=0) out vec4 oV; layout(location=1) out vec4 oR; void main() { vec4 w = texelFetch(uW, ivec2(gl_FragCoord.xy) - uAt, 0); oV = vec4(0.0, 0.0, 100.0, 0.0); oR = vec4(w.z); }`;
   const FS_OUT = HEAD + `uniform sampler2D uC, uOrg, uSel; uniform int uLock, uUse; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = clamp(texelFetch(uC, p, 0), 0.0, 1.0), b = texelFetch(uOrg, p, 0); if (uLock > 0) c.a = b.a; c.rgb *= c.a; b.rgb *= b.a; o = uUse > 0 ? mix(b, c, texelFetch(uSel, p, 0).a) : c; }`;
 
@@ -318,12 +327,12 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     return t;
   }
   function init(sharedGl) {
-    gl = sharedGl; ok = false; T = null; W = H = 0; layer = null; wet = false; kept = []; soaked = null; damp = new WeakMap(); stampTex.clear(); studioTip = studioPaper = null; paperTex = swt = swTex = swKey = null; pr = {};
+    gl = sharedGl; ok = false; T = null; W = H = 0; layer = null; wet = false; kept = []; soaked = null; damp = new WeakMap(); dried = new WeakMap(); stampTex.clear(); studioTip = studioPaper = null; paperTex = swt = swTex = swKey = null; pr = {};
     try {
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('실수 버퍼를 지원하지 않아요');
       gl.getExtension('OES_texture_float_linear');
       pr = { stamp: prog(VS_STAMP, FS_STAMP), dist: prog(VS_SEG, FS_DIST), dab: prog(VS_SEG, FS_DAB), fresh: prog(VS_FRESH, FS_FRESH), mark: prog(VS_SEG, FS_MARK), sync: prog(VS_SEG, FS_SYNC), uv: prog(VS_SEG, FS_UV) };
-      for (const [k, s] of Object.entries({ sweep: FS_SWEEP, depo: FS_DEPO, under: FS_UNDER, color: FS_COLOR, water: FS_WATER, time: FS_TIME, stream: FS_STREAM, collide: FS_COLLIDE, out: FS_OUT, keep: FS_KEEP, soak: FS_SOAK })) pr[k] = prog(FULL, s);
+      for (const [k, s] of Object.entries({ sweep: FS_SWEEP, depo: FS_DEPO, under: FS_UNDER, color: FS_COLOR, water: FS_WATER, time: FS_TIME, stream: FS_STREAM, collide: FS_COLLIDE, out: FS_OUT, keep: FS_KEEP, combine: FS_COMBINE, soak: FS_SOAK })) pr[k] = prog(FULL, s);
       vaoFull = gl.createVertexArray(); quad = gl.createVertexArray(); gl.bindVertexArray(quad);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -394,17 +403,50 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     soak(); shown = false; show([0, 0, W, H]); done();
   }
 
-  const KEEP_LIMIT = 96 * 1024 * 1024; let kept = [], damp = new WeakMap(), soaked = null;
+  const KEEP_LIMIT = 96 * 1024 * 1024; let kept = [], damp = new WeakMap(), dried = new WeakMap(), soaked = null;
   function keepWater() {
     if (!T || !layer || gl.isContextLost()) return null;
     const b = { ...bbox }; if (soaked) { b.x0 = Math.min(b.x0, soaked.x); b.y0 = Math.min(b.y0, soaked.y); b.x1 = Math.max(b.x1, soaked.x + soaked.w); b.y1 = Math.max(b.y1, soaked.y + soaked.h); }
     const [x, y, w, h] = area(b); if (!(w > 0 && h > 0)) return null;
     const t = image(gl.RGBA16F, w, h), f = fbo([t]); gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, w, h);
     pass(pr.keep, f, { uV: cur('V'), uR: cur('R') }, u => gl.uniform2i(u.uAt, x, y)); done(); gl.deleteFramebuffer(f);
-    const k = { tex: t, x, y, w, h, canvas: layer.canvas, W, H, bytes: w * h * 8 }; kept.push(k);
+    return trackWater({ tex: t, x, y, w, h, canvas: layer.canvas, W, H, bytes: w * h * 8 });
+  }
+  // Preserve the stronger moisture at overlaps without restoring old color pixels.
+  function combineWater(a, b) {
+    if (!a || !b) return a || b;
+    const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+    const w = Math.max(a.x+a.w, b.x+b.w)-x, h = Math.max(a.y+a.h, b.y+b.h)-y;
+    const tex = image(gl.RGBA16F, w, h);
+    let f;
+    try {
+      f = fbo([tex]);
+      gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, w, h);
+      pass(pr.combine, f, {uA:a.tex, uB:b.tex}, u => {
+        gl.uniform2i(u.uA0, x-a.x, y-a.y); gl.uniform2i(u.uB0, x-b.x, y-b.y);
+      });
+    } catch (err) { gl.deleteTexture(tex); throw err; }
+    finally { done(); if (f) gl.deleteFramebuffer(f); }
+    return trackWater({ tex, x, y, w, h, canvas:a.canvas, W:a.W, H:a.H, bytes:w*h*8 });
+  }
+  function trackWater(k) {
+    kept.push(k);
     let sum = kept.reduce((s, v) => s + v.bytes, 0);
-    for (const v of [...kept]) { if (sum <= KEEP_LIMIT) break; if (v === k || v.used) continue; gl.deleteTexture(v.tex); v.tex = null; sum -= v.bytes; kept.splice(kept.indexOf(v), 1); }
+    for (const v of [...kept]) { if (sum <= KEEP_LIMIT) break; if (v === k || v.used || v.dryOwner?.deref()) continue; gl.deleteTexture(v.tex); v.tex = null; sum -= v.bytes; kept.splice(kept.indexOf(v), 1); }
     return k;
+  }
+  // Active dry snapshots must survive the eviction of undo textures.
+  function setDried(l, k) {
+    const old = dried.get(l);
+    if (old) old.dryOwner = null;
+    if (k?.tex) {
+      dried.set(l, k);
+      if (typeof WeakRef !== 'undefined') k.dryOwner = new WeakRef(l);
+    } else dried.delete(l);
+  }
+  function driedOf(l) {
+    const k = dried.get(l);
+    return k?.tex && k.canvas === l.canvas && k.W === l.canvas.width && k.H === l.canvas.height ? k : null;
   }
   function setWater(l, k) { const o = damp.get(l); if (o) o.used = false; if (k && k.tex) { k.used = true; damp.set(l, k); } else damp.delete(l); }
   const waterOf = l => { const k = damp.get(l); return k && k.tex && k.canvas === l.canvas ? k : null; };
@@ -644,7 +686,7 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     return { layer, rect, before, after: out };
   }
   return {
-    init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, setWater, waterOf,
+    init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, setWater, waterOf,
     begin,
     get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
   };

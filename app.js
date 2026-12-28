@@ -2778,7 +2778,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.15';
+const APP_VERSION = '0.1.16';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -2852,6 +2852,14 @@ function buildBrushList() {
   buildAtelierList(cur);
   $('customHead').classList.toggle('hidden', !BRUSHES.some(b => b.custom));
   const b = brushById(cur);
+  $('bsWater').classList.toggle('hidden', tool !== 'live' || !b.wc);
+  $('bsOil').classList.toggle('hidden', tool !== 'live' || !b.oil);
+  if (tool === 'live') {
+    syncLiveOptions();
+    const L = doc && activeLayer();
+    if (L && b.oil) $('oilState').textContent = L.oilDry ? '마름 · 혼합 꺼짐' : '젖음';
+    if (L && b.wc) $('waterState').textContent = LiveWC.driedOf(L) ? '다시 적시기 가능' : '';
+  }
   for (const [id, key] of Object.entries(BS)) {
     const k = key === 'spacing' && tool === 'smudge' && b.smudgeSpacing != null ? 'smudgeSpacing' : key;
     const el = $(id); el.value = k === 'flow' && usesBrushFlow(tool, b) ? strokeLevels(tool, b, T()).flow : b[k] ?? 0;
@@ -3854,17 +3862,42 @@ $('optWater').oninput = e => {
   syncLiveOptions();
   saveSettings();
 };
-$('acDryWater').onclick = () => {
-  if (stroke) return toast('획을 마친 뒤 말릴 수 있어요.');
-  if (typeof LiveWC === 'undefined') return toast('젖은 수채 물감이 없어요.');
+// Moisture belongs to the current layer and editing session, never to a brush preset.
+function changeMoisture(oil, dry) {
+  if (stroke) return toast('획을 먼저 마쳐 주세요.');
+  const L = activeLayer();
+  if (!L?.canvas || L.adjustment || L.text || paintTarget() !== L) return toast('편집 가능한 레이어를 선택해 주세요.');
+  if (layerLocked()) return;
+  const label = (oil ? '유화' : '수채화') + (dry ? ' 말리기' : ' 다시 적시기');
   try {
-    if (LiveWC.layer) liveBake();
-    const L = activeLayer(), k = LiveWC.waterOf(L); if (!k) return toast('이 레이어에 젖은 수채 물감이 없어요.');
-    LiveWC.setWater(L, null); history.push({ label: '레이어 말리기', undo: () => LiveWC.setWater(L, k), redo: () => LiveWC.setWater(L, null) });
+    if (liveBake() === false) return toast('먼저 수채화 획을 마쳐 주세요.');
+    let undo, redo;
+    if (oil) {
+      const was = !!L.oilDry;
+      if (was === dry) return toast(dry ? '이미 마른 상태예요.' : '이미 젖은 상태예요.');
+      undo = () => { L.oilDry = was; };
+      redo = () => { L.oilDry = dry; };
+    } else {
+      const wet = LiveWC.waterOf(L), saved = LiveWC.driedOf(L);
+      if (dry ? !wet : !saved) return toast(dry ? '젖은 수채 물감이 없어요.' : '복원할 수분 정보가 없어요.');
+      const combined = LiveWC.combineWater(saved, wet);
+      const set = (w, d) => {
+        LiveWC.setWater(L, w);
+        LiveWC.setDried(L, d);
+      };
+      undo = () => set(wet, saved);
+      redo = () => dry ? set(null, combined) : set(combined, null);
+    }
+    redo();
+    history.push({ label, undo, redo });
     closePanels();
-    toast('수채 물감을 말렸어요.');
-  } catch (err) { toast('수채 물감을 말리지 못했어요. ' + err.message); }
-};
+    toast('현재 레이어 · ' + label + ' 완료');
+  } catch (err) { toast(label + ' 실패 · ' + err.message); }
+}
+$('acDryWater').onclick = () => changeMoisture(false, true);
+$('acWetWater').onclick = () => changeMoisture(false, false);
+$('acDryOil').onclick = () => changeMoisture(true, true);
+$('acWetOil').onclick = () => changeMoisture(true, false);
 
 const oilSet = b => ({ quality: 0, fiber: true, ...b.oil0, ...((settings.oilSet || {})[b.id]) });
 const setOil = (k, v) => { const b = brushById(settings.tools.live.brushId); if (!b.oil) return; settings.oilSet = { ...settings.oilSet, [b.id]: { ...oilSet(b), [k]: v } }; saveSettings(); };
