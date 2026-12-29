@@ -65,7 +65,10 @@ vec3 mixRGB(vec3 a, vec3 b, float k) {
 }
 vec4 q8(vec3 c, float a) { return vec4(roundEven(clamp(c, 0.0, 1.0) * 255.0), min(255.0, roundEven(a * 259.75762939453125))) / 255.0; }
 `;
-  const STAMP = HEAD + `
+  const STAMP = HEAD + (typeof SpectralGL==='string'?SpectralGL:'vec3 spectral_mix(vec3 a,vec3 b,float t){return mix(a,b,t);}') + `
+uniform vec4 uHair; uniform float uTravel;
+uniform vec4 uBend;
+uniform int uSpectral;
 uniform sampler2D uFg, uHt, uPick, uLoad, uBase, uTip, uFib;
 uniform ivec2 uO, uDoc; uniform vec2 uC, uSm, uTangent, uCenter; uniform vec3 uRot;   // uRot = 회전 cos·sin, 뒤집기
 uniform float uS, uPress, uSplit, uTilt, uAlt, uAz, uBrush, uThick; uniform int uLock; uniform vec4 uPaint; uniform float uExchange; uniform sampler2D uUnder;
@@ -82,7 +85,27 @@ void main() {
   }
   vec2 uv = vec2((uRot.x * p.x - uRot.y * p.y) * uRot.z, uRot.x * p.y + uRot.y * p.x) + 0.5;
   if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return;
-  vec3 t = textureLod(uTip, uv, 0.0).rgb; float h = mix(mix(t.r, t.b, uSplit), t.g, uSm.x); if (h == 0.0) return;
+  vec3 t = textureLod(uTip, uv, 0.0).rgb; float h = mix(mix(t.r, t.b, uSplit), t.g, uSm.x);
+  vec2 normal=vec2(-uBend.y,uBend.x);
+  float lateral=dot(v-.5,normal), along=dot(v-.5,uBend.xy);
+  float groove=1., rim=0.;
+  if(uHair.x<0.){
+    // A rigid blade: contact widens with pressure, paint piles up on its sides.
+    float edge=abs(lateral)/(.26+.19*uPress);
+    float blade=abs(along+.15*lateral);
+    h=(1.-smoothstep(.94,1.,edge))*(1.-smoothstep(.065,.10,blade));
+    rim=smoothstep(.77,.96,edge)+.45*smoothstep(.025,.075,along);
+  }else if(uHair.x>0.){
+    float width=max(.12,uBend.z), lane=(lateral/width+.5)*uHair.x;
+    float offset=sin(floor(lane)*17.+1.);
+    float tip=along+uBend.w*(1.+offset*.42);
+    float phase=fract(lane)-.5+offset*.10*(1.-uHair.y);
+    groove=1.-smoothstep(.16+.21*uHair.y,.46+.2*uHair.y,abs(phase));
+    float shape=1.-smoothstep(.23,.43,abs(tip));
+    h*=shape*(1.-smoothstep(.45,.5,abs(lateral)/width))*(.68+.32*groove);
+    rim=smoothstep(.33,.47,abs(lateral)/width);
+  }
+  if(h<=0.)return;
   if (uPaint.x != 1.0) {
     float hair = textureLod(uTip,uv+vec2(0.003,0.0),0.0).r;
     h = sat(h + (uPaint.x-1.0)*(h-hair));
@@ -102,10 +125,15 @@ void main() {
   float T = gap - 0.5*h*sm(sat(uPress*3.3333333));
   float relief = (1.0-sm(sat(cA*4.0)))*fib + 0.15*h*cA*res;
   float dep = sat(uThick*res*(relief-T + 0.26*contact));
+  if(uHair.x!=0.)dep*=uHair.x<0.?(.74+.26*rim):(.52+.48*groove);
   float w = dep*sm(sat(10.0*cA));
   // 색
   float ac = uLock > 0 ? (F.a > 0.0 ? 1.0 : 0.0) : F.a, base = 0.2 * ac + cA, dn = w * dens(ink.a), D = dens(ac) * base + dn;
-  vec4 o = q8(mixRGB(F.rgb, ink.rgb, dn / (D + 1e-6)), 1.0 - exp2(-1.442695 * D / (w + base + 1e-6)));
+  float ratio=clamp(dn/(D+1e-6),0.,1.);
+  vec3 paintColor=mixRGB(F.rgb,ink.rgb,ratio);
+  if(uSpectral>0 && uExchange>0. && F.a>0. && ratio>.001 && ratio<.999 && dot(F.rgb-ink.rgb,F.rgb-ink.rgb)>.0004)
+    paintColor=spectral_mix(clamp(F.rgb,0.,1.),clamp(ink.rgb,0.,1.),ratio);
+  vec4 o = q8(paintColor, 1.0 - exp2(-1.442695 * D / (w + base + 1e-6)));
   oC = vec4(o.rgb, uLock > 0 ? F.a : max(o.a, F.a));
   // Coverage is independent of drying. Exchange only with paint present before this stroke.
   float under = texelFetch(uUnder,d,0).a;
@@ -126,6 +154,21 @@ void main() {
     float bundle = 0.54*sin(78.0*across)+0.29*sin(139.0*across+0.7)+0.17*sin(205.0*across);
     float bead = sat(uThick*res*1.8)*crest*(0.79+0.20*bundle*uPaint.x);
     tgt = mix(tgt,max(cA,bead),body);
+  }
+  if(uHair.x!=0. && dep>0.){
+    float resistance=clamp((1.4-uPaint.z)/.8,0.,1.);
+    float displaced=min(cA,uPress*dep)*uExchange;
+    float side=rim*(.13+.32*resistance)*uPress*(res+displaced);
+    // Backtrace moving paint from the previous height and colour buffers.
+    vec2 shift=uTangent+normal*sign(lateral)*rim;
+    ivec2 from=clamp(d-ivec2(round(shift*min(3.,1.+.03*uS))),ivec2(0),uDoc-1);
+    float incoming=texelFetch(uHt,from,0).r;
+    float drag=uTravel*uExchange*uPress*dep*(uHair.x<0.?.65:.25)*(1.-.5*resistance);
+    vec4 carried=texelFetch(uFg,from,0);
+    oC.rgb=mix(oC.rgb,carried.rgb,drag*carried.a);
+    side+=drag*(incoming-cA);
+    float center=uHair.x<0.?.22+.17*resistance:.55+.4*groove;
+    tgt=max(cA-displaced*.42,center*tgt)+side;
   }
   oH.r = clamp(mix(cA, tgt, h * dep / (sum + 1e-6)), 0.0, 1.0);
   if (dep > 0.0 && ink.a > 0.0) oH.g = uPaint.w;
@@ -272,7 +315,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       layer = l; sel = !!opt.sel; lock = !!opt.lock; sp = SPECS[opt.kind]; queue = [];
       const f = Math.fround(opt.flow), mix = ([a, b]) => (1 - f) * a + f * b;
       const m = medium(opt.medium), wet = wetness(l);
-      fx = { m, hasFinish:!!o?.gloss, kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f * Math.max(1,m.load/50), coat: 1-Math.min(1,Math.max(0,m.transparency/100)), exchange: wet*opt.mix, pickup: wet*(m.pickup/100)**3, smooth: Math.min(1,Math.max(0,mix(sp.smooth)+(50-m.bristles)/100)), thick: mix(sp.thick)*m.thickness/50, col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
+      fx = { m, hair:opt.hair?.enabled?opt.hair:null,spectral:!!opt.spectral, hasFinish:!!o?.gloss, kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f * Math.max(1,m.load/50), coat: 1-Math.min(1,Math.max(0,m.transparency/100)), exchange: wet*opt.mix, pickup: wet*(m.pickup/100)**3, smooth: Math.min(1,Math.max(0,mix(sp.smooth)+(50-m.bristles)/100)), thick: mix(sp.thick)*m.thickness/50, col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
       const tag = [m.load, opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
       while (brushes.length > opt.count) freeBrush(brushes.pop()); while (brushes.length < opt.count) brushes.push(newBrush());
       if (keep) brushes.forEach(keepBrush);
@@ -285,7 +328,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     queue = []; if (!alive() || !layer) return;
     gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.bindVertexArray(vao); gl.bindFramebuffer(gl.FRAMEBUFFER, fb.cur); gl.viewport(0, 0, W, H);
     const u = use(pr.start); bind(0, T.org, u.uOrg); bind(1, fx.has ? T.sc : T.org, u.uSc); bind(2, fx.has ? T.sh : T.org, u.uSh); gl.uniform2i(u.uDoc, W, H); bind(3,fx.hasFinish ? T.finish : T.org,u.uFinish); gl.uniform1i(u.uHasFinish,fx.hasFinish ? 1 : 0); gl.uniform1i(u.uHas, fx.has ? 1 : 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    brushes.forEach(b=>b.pathPoint=null); brushes.forEach(keep ? backBrush : wash); none(hit); fresh = true; box.x0 = box.y0 = 0; box.x1 = W; box.y1 = H; done();
+    brushes.forEach(b=>{b.pathPoint=null;b.motion={}}); brushes.forEach(keep ? backBrush : wash); none(hit); fresh = true; box.x0 = box.y0 = 0; box.x1 = W; box.y1 = H; done();
   }
 
   function add(d) { if (layer) queue.push(d); }
@@ -300,6 +343,9 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     gl.disable(gl.BLEND); gl.bindVertexArray(vao);
     const a = pr.stamp.u, c = pr.pick.u;
     for (const [q, u] of [[pr.pick, c], [pr.stamp, a]]) { gl.useProgram(q.p); gl.uniform4fv(u.uM, M); gl.uniform2i(u.uDoc, W, H); gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1f(u.uBrush, fx.flow); }
+    const hair=fx.hair,knife=hair?.shape==='knife';
+    gl.uniform1i(a.uSpectral,fx.spectral?1:0);
+    gl.uniform4f(a.uHair,!hair?0:knife?-1:hair.count,hair?hair.clump/100:0,hair?hair.bend/100:0,hair?hair.spread/100:0);
     gl.uniform2f(a.uSm, fx.smooth, fx.fiber);
     gl.uniform4f(a.uPaint,fx.m.bristles/50,fx.m.tooth/50,1.4-0.008*fx.m.viscosity,fx.m.gloss === 50 ? 0 : fx.m.gloss+1);
     gl.uniform1f(a.uExchange,fx.exchange); gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
@@ -307,6 +353,11 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       const b = brushes[d.b || 0]; if (!b) continue;
       const prev=b.pathPoint||d, dx=d.x-prev.x, dy=d.y-prev.y, len=Math.hypot(dx,dy);
       b.pathPoint=d;
+      if(hair){
+        gl.uniform1f(a.uTravel,Math.min(1,len/Math.max(1,d.size*.08)));
+        const f=HairLab.advance(b.motion,hair,d.x,d.y,d.size,d.press);
+        gl.uniform4f(a.uBend,f.ux,f.uy,f.width,f.lag/Math.max(1,d.size))
+      }
       const X = Math.round(d.x - 0.5) + 0.5, Y = Math.round(d.y - 0.5) + 0.5;
       const ox = Math.floor(X - d.size / 2), oy = Math.floor(Y - d.size / 2), x0 = Math.max(0, ox), y0 = Math.max(0, oy), x1 = Math.min(W, ox + S, Math.ceil(X + d.size / 2)), y1 = Math.min(H, oy + S, Math.ceil(Y + d.size / 2)), w = x1 - x0, h = y1 - y0;
       if (w > 0 && h > 0) {

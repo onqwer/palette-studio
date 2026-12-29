@@ -11,7 +11,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=0.1.21">
+<link rel="stylesheet" href="style.css?v=0.1.22">
 <title>Palette Studio</title>
 </head>
 <body>
@@ -150,6 +150,14 @@
 <section id="panelBrushSet" class="panel left hidden">
   <h3>브러시 설정</h3>
   <div id="vecSet"></div>
+<details class="menu-fold hidden" id="hairMenu"><summary>붓모 물리 · 안료 혼합</summary>
+  <div class="paint-settings">
+    <label id="hairToggle"><input type="checkbox" id="hairOn"> 붓모 물리</label>
+    <div id="hairFields"></div>
+    <button id="hairReset" type="button">붓모 초기화</button>
+    <label><input type="checkbox" id="pigmentOn"> 스펙트럼 혼합 (수채화·유화 공통)</label>
+  </div>
+</details>
 <details class="menu-fold hidden" id="bsWater"><summary>수채화</summary>
   <div class="paint-settings">
     <label class="paint-range">물의 양 <span id="optWaterVal">100%</span><input type="range" id="optWater" min="0" max="100" value="100"></label>
@@ -574,15 +582,17 @@
 </script>
 <script src="look.js"></script>
 <script src="artfile.js"></script>
-<script src="procgen.js?v=0.1.21"></script>
+<script src="procgen.js?v=0.1.22"></script>
 <script src="brushio.js"></script>
 <script src="palettes.js"></script>
 <script src="glstroke.js"></script>
 <script src="livebrush.js"></script>
 <script src="brushpack.js"></script>
-<script src="watercolor.js?v=0.1.21"></script>
+<script src="hair.js?v=0.1.22"></script>
+<script src="spectral-gl.js?v=0.1.22"></script>
+<script src="watercolor.js?v=0.1.22"></script>
 <script src="mixer.js"></script>
-<script src="oil.js?v=0.1.21"></script>
+<script src="oil.js?v=0.1.22"></script>
 <script src="ribbon.js"></script>
 <script src="dynrange.js"></script>
 <script src="blend.js"></script>
@@ -590,11 +600,11 @@
 <script src="penlog.js"></script>
 <script src="vector.js"></script>
 <script src="jpgenc.js"></script>
-<script src="app.js?v=0.1.21"></script>
+<script src="app.js?v=0.1.22"></script>
 <script src="atelierlib.js"></script>
 <script src="vectrim.js"></script>
 <script src="swatch.js"></script>
-<script src="veclayer.js?v=0.1.21"></script>
+<script src="veclayer.js?v=0.1.22"></script>
 <script src="gallery.js"></script>
 <script src="tools.js"></script>
 <script src="liquify.js"></script>
@@ -606,12 +616,12 @@
 <script src="aids.js"></script>
 <script src="axissnap.js"></script>
 <script src="touchkey.js"></script>
-<script src="ui.js?v=0.1.21"></script>
+<script src="ui.js?v=0.1.22"></script>
 <script src="pcurve.js"></script>
 <script src="brushctl.js"></script>
 <script src="brushlib.js"></script>
 <script src="brushdial.js"></script>
-<script src="brushicons.js?v=0.1.21"></script>
+<script src="brushicons.js?v=0.1.22"></script>
 <script src="pentool.js"></script>
 </body>
 </html>

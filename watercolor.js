@@ -222,7 +222,7 @@ vec3 pigment(vec3 c, vec3 p, float m) { vec4 a, b, u, v; cube(c, a, b); cube(p, 
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 q = texelFetch(uOld, p, 0), c = texelFetch(uC, p, 0); if (texelFetch(uDist, p, 0).x > 0.0) { o = q; return; }
   float w = keep(texelFetch(uTS, p, 0).xy), a = w * q.a + (1.0 - w) * c.a, f = (1.0 - w) * c.a / max(a, 1e-4); o = vec4(a > 0.0 ? pigment(q.rgb, c.rgb, f) : c.rgb, a); }`;
 
-  const FS_COLOR = HEAD + SWAT + `uniform sampler2D uC, uD1, uD4, uSweep, uTS, uDist, uSwt, uUV, uR, uPaper, uRnd; uniform vec2 uRelief; uniform vec3 uWash; uniform int uSw; uniform vec4 uInk; uniform float uNow; uniform int uType; out vec4 o; ` + AGE + MIX + `
+  const FS_COLOR = HEAD + (typeof SpectralGL==='string'?SpectralGL:'vec3 spectral_mix(vec3 a,vec3 b,float t){return mix(a,b,t);}') + SWAT + `uniform int uSpectral; uniform sampler2D uC, uD1, uD4, uSweep, uTS, uDist, uSwt, uUV, uR, uPaper, uRnd; uniform vec2 uRelief; uniform vec3 uWash; uniform int uSw; uniform vec4 uInk; uniform float uNow; uniform int uType; out vec4 o; ` + AGE + MIX + `
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 0.0) discard; vec4 c = texelFetch(uC, p, 0), d = texelFetch(uD1, p, 0); o = c;
   // Estimate the wet front before the deposit accumulator suppresses a lighter second stroke.
   float bloom = 0.0, depth = -texelFetch(uDist,p,0).x;
@@ -256,7 +256,11 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 
     add *= mix(1.0,0.12+1.85*relief,uWash.x);
   }
   float a = a0 + add;
-  o = vec4(clamp(pigment(b, I.rgb, add / (a + 1e-6)), 0.0, 1.0), min(a, 1.0));
+  float fraction=clamp(add/(a+1e-6),0.,1.);
+  vec3 color=pigment(b,I.rgb,fraction);
+  if(uSpectral>0 && fraction>0.001 && fraction<0.999 && dot(b-I.rgb,b-I.rgb)>.0004)
+    color=spectral_mix(clamp(b,0.,1.),clamp(I.rgb,0.,1.),fraction);
+  o=vec4(clamp(color,0.,1.),min(a,1.));
   }
   if (bloom > 0.0) {
     // Optical approximation: dilute the interior and concentrate pigment at the advancing rim.
@@ -330,7 +334,7 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; ive
     float damp = clamp(max(1.0 - uSct.y * (h[0] - h[i+1]) - uSct.z * rnd(q[i+1], vec2(0.2629, 0.7435)).x, 2.0 * r[0]), 0.0, 1.0);
     P[i] = max(0.0, f * F * damp * min(1.0, pow(max(0.6 * (r[0] + r[i+1]), 0.0), 10.0))); }
   o = vec4(P[0], P[1], P[2], P[3]) / max(1.0, max(max(P[0], P[1]), max(P[2], P[3]))); }`;
-  const FS_COLLIDE = HEAD + `uniform sampler2D uV, uC, uR, uF, uS, uRnd, uPaper, uLive; uniform vec2 uEdge, uDry; uniform vec4 uOff; uniform vec3 uMedium;
+  const FS_COLLIDE = HEAD + `uniform sampler2D uV, uC, uR, uF, uS, uRnd, uPaper, uLive; uniform vec2 uEdge, uDry; uniform vec4 uOff; uniform vec3 uMedium; uniform float uBackflow;
 layout(location=0) out vec4 oV; layout(location=1) out vec4 oC; layout(location=2) out vec4 oR;
 ` + NEAR + MIX + `
 const float DT = 1.0 / 60.0;
@@ -351,6 +355,15 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   // 물: 젖은 곳끼리, 마른 종이로, 증발
   float kw = DT * 10.0 * min(pow(max(R, 0.0), 0.6), 1.0), kd = max(1.0 - R, 0.0) * DT, r1 = R;
   for (int i = 0; i < 4; i++) { float d = r[i] - R; if (r[i] > 0.0) r1 += d * kw; r1 += kd * d * (uDry.x + uDry.y * fiber(c, N4[i])); }
+  // Pairwise exchange down the water gradient. Thin films wick along paper valleys.
+  if(R>0.0 || any>0.0){
+    for(int i=0;i<4;i++){
+      float wet=max(R,r[i]), thin=min(R,r[i]);
+      float channel=1.0-0.5*(fiber(c,ivec2(0))+fiber(q[i],ivec2(0)));
+      float cap=smoothstep(0.01,0.20,wet)*(1.0-smoothstep(0.03,0.45,thin));
+      r1+=DT*cap*max(0.,channel)*min(1.,uMedium.y)*(r[i]-R);
+    }
+  }
   // uMedium: drying rate, mobility, sediment retention.
   float tooth = 0.0;
   if (uMedium.z > 0.0) tooth = 1.0 - fiber(c,ivec2(0));
@@ -361,6 +374,12 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   vec2 u = V.xy - d.x * (d.x > 0.0 ? V.xy - v[0].xy : v[1].xy - V.xy) - d.y * (d.y > 0.0 ? V.xy - v[2].xy : v[3].xy - V.xy);
   u *= clamp(1.0 - 0.1 * (1.0 - R), 0.0, 1.0); u *= min(min(32.0 * clamp(5.0 * R, 0.0, 1.0), f) / (length(u) + 0.001), 1.0); float cap = pow(f, 0.3); u = clamp(u, -cap, cap);
   u += 10.0 * min(nr, 1.0) * vec2((I.x - S.x) - (I.y - S.y), (I.z - S.z) - (I.w - S.w));
+  // A wet stroke drives pigment out into a less saturated, still damp wash.
+  if(uBackflow>0. && R>0. && C.a>0.){
+    vec2 gradient=vec2(r[0]-r[1],r[2]-r[3]);
+    float damp=smoothstep(.015,.18,min(R,max(max(r[0],r[1]),max(r[2],r[3]))));
+    u+=gradient/(.35+length(gradient))*(.24*uBackflow*damp*f*min(1.,uMedium.y));
+  }
   // 물 높이
   float sumOut = dot(S, vec4(1.0)), sumIn = dot(I, vec4(1.0)); vec4 hw = vec4(v[0].w, v[1].w, v[2].w, v[3].w); float hp = dot(I, hw), hi = hp > 0.0 ? dot(I, hw * hw) / hp : 0.0, hr = clamp(V.w - V.w * sumOut, 0.0, 1.0), h = V.w;
   if (hp > 0.0) h = hi + hr > 0.0 ? (hi * hi + hr * hr) / (hi + hr) : hr;
@@ -406,7 +425,8 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   }
   // Keep granular deposits anchored as the wash moves.
   if (uMedium.z > 0.0 && C.a > 0.0 && R > 0.0 && f > 0.0) {
-    float hold = uMedium.z * (0.88 + 0.12 * tooth);
+    float soak=smoothstep(0.04,0.8,R);
+    float hold=clamp(uMedium.z*(0.60+0.62*tooth)*(1.0-0.48*soak),0.,0.96);
     oC = mix(oC, C, hold);
   }
 }`;
@@ -619,7 +639,7 @@ void main() {
     }
     studioTip = replaceMaterial(studioTip,set?.material?.tip);
     studioPaper = replaceMaterial(studioPaper,set?.material?.paper);
-    medium = {...wcMediumParams(set?.medium),relief:paperRelief(set?.material?.paper)};
+    medium = {...wcMediumParams(set?.medium),spectral:!!set?.spectral,relief:paperRelief(set?.material?.paper)};
     const excess = Math.max(0,medium.sediment-0.5);
     const limit = 0.34;
     if (excess) medium.sediment=0.5+limit*(1-Math.exp(-excess/limit));
@@ -627,7 +647,10 @@ void main() {
     LIFE = Math.round(FREEZE * 60);
     spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set);
     if (studioTip) spec = { ...spec, type:1, stamp:'studio', spaceX:spec.type === 1 ? spec.spaceX : WC_SPECS.round.spaceX };
-    held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; copies = [null, ...maps].map(m => ({ m, id: ++ids, head: true, gen }));
+    held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; const hair=set?.hair?.enabled?set.hair:null;
+    copies=[null,...maps].flatMap(m=>Array.from({length:hair?hair.count:1},(_,index)=>({
+      m,id:++ids,head:true,gen:{...gen},profile:hair,hair:{index}
+    })));
     return true;
   }
 
@@ -638,6 +661,10 @@ void main() {
     return { c: o, a: q.a.slice(), b: q.b.slice() };
   };
   const c01 = v => Math.min(1, Math.max(0, v)), rad = (size, p, R, v) => Math.max(1e-3, size * 0.5 * (R ? DynRange.mul(R.W, v, c01(p)) : 1 - spec.pRadius[0] + spec.pRadius[0] * c01(p) ** spec.pRadius[1])), wet1 = (p, R, v) => R ? DynRange.mul(R.F, v, c01(p)) : p;
+  function bundlePath(o,L){
+    const path=o.profile?L.map((q,i)=>HairLab.path({hair:o.hair,head:o.head&&i===0},q,o.profile)):L;
+    return o.m?path.map(q=>moved(o.m,q)):path
+  }
   function curve(c, size, p0, p1, az0, az1, rgb, wat, flw = 1, at = null, tail = false, k0 = 1, k1 = 1, R = null, v0 = 0, v1 = 0) {
     if (!ok || !layer) return;
     if (!pend || at == null || pend.at !== at) { flush(); tickN = Math.max(tickN, clk) + 1; pend = { at, tick: tickN, tail, L: [] }; }
@@ -646,9 +673,9 @@ void main() {
   }
 
   function flush() {
-    if (!pend) return; const { L, tick, tail } = pend, n = L.length; pend = null; lastDep = tick / 60; if (copies[0]) copies[0].gen.n++;
+    if (!pend) return; const { L, tick, tail } = pend, n = L.length; pend = null; lastDep = tick / 60; for(const o of copies)o.gen.n++;
     L.forEach((q, i) => { q.a[2] = tick - 1 + (tail ? 0 : i / n); q.b[2] = tick - 1 + (tail ? 0 : (i + 1) / n); });
-    for (const o of copies) for (const f of WCGen.fit(o.m ? L.map(q => moved(o.m, q)) : L)) for (const q of WCGen.cut(f)) {
+    for (const o of copies) for (const f of WCGen.fit(bundlePath(o,L))) for (const q of WCGen.cut(f)) {
       const c = q.c, ra = q.a[0] / 2, rb = q.b[0] / 2, ta = q.a[2] / 60, tb = q.b[2] / 60, pv = v => Math.max(spec.remapMin, c01(v)), N = WCGen.count(c, 0.5), X = WCGen.ctl(c, 0), Y = WCGen.ctl(c, 1); let x0 = c[0], y0 = c[1];
       if (o.head) { X[0] = X[1]; Y[0] = Y[1]; }
       segs.push({ id: o.id, tick, v: [X[1], Y[1], X[2], Y[2], ra, rb, tb, ta], b: [X[0], Y[0], 2 * ta - tb], e: [X[3], Y[3], 2 * tb - ta] });
@@ -730,7 +757,7 @@ void main() {
     step('D1', 'depo', { uOld: T.D1, uSweep: T[SW], uDist: T.DI, uTS: T.TS }, u => { gl.uniform1f(u.uFlow, flow); gl.uniform1f(u.uInkA, ink[3] ?? 1); gl.uniform2f(u.uPA, ...spec.pAlpha); gl.uniform1i(u.uType, spec.type); });
     step('D4', 'under', { uOld: T.D4, uC: cur('C'), uTS: T.TS, uDist: T.DI, uMix: mixTex });
     align(); if (stale) { flipAll(); stale = false; } const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
-    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); });
+    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform1i(u.uSpectral,medium.spectral?1:0); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); });
     pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex, uTS:T.TS, uSweep:T[SW] }, u => { time(u); gl.uniform1i(u.uType,spec.type); gl.uniform1f(u.uBloom,medium.backrun); gl.uniform1f(u.uWater, water); gl.uniform2f(u.uVel, ...vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
     step('TS', 'time', { uTS: T.TS, uD1: T.D1, uDist: T.DI });
     gl.disable(gl.SCISSOR_TEST); batch(pr.mark, T.f.F, fresh, gl.MAX, u => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.D1); gl.uniform1i(u.uD1, 0); }, T.fw, T.fh);
@@ -774,7 +801,7 @@ void main() {
     for (let i = 0; i < count; i++) {
       tick++; const off = [0, 1, 2, 3].map(() => Math.random());
       pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uTS: T.TS, ...common }, u => { gl.uniform2f(u.uFlowParams, medium.mobility, water > 0 ? medium.backrun : 0); gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
-      pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform3f(u.uMedium, medium.speed, medium.mobility, medium.sediment); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
+      pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform1f(u.uBackflow,medium.backrun); gl.uniform3f(u.uMedium, medium.speed, medium.mobility, medium.sediment); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
       flipAll(); stale = true;
     }
     gl.disable(gl.SCISSOR_TEST); shown = false;

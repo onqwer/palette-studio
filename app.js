@@ -86,6 +86,7 @@ if (typeof WC_SPECS !== 'undefined') for (const [wc, name, size] of [['basic', '
 
 if (typeof Oil !== 'undefined') for (const [k, o] of Object.entries(Oil.SPECS))
   BRUSHES.push(applyBrushValues(keepOrig({ id: 'oil-' + k, oil: k, name: o.name, size: Oil.SIZE, spacing: 0.03, stream: 0, hard: 0.6, flow: Oil.FLOW, jitter: 0, pSize: o.sizeP, pOpac: 0.5, grain: 0, tilt: 0 })));
+if(typeof HairLab!=='undefined') HairLab.add(BRUSHES,b=>BRUSHES.push(applyBrushValues(keepOrig(b))));
 const brushById = id => BRUSHES.find(b => b.id === id) || (typeof VecTool !== 'undefined' && VecTool.brush(id)) || BRUSHES[0];
 
 function soundSettings(base, raw) {
@@ -846,7 +847,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   if (mode === 'live') {
     const continuing = typeof LiveWC !== 'undefined' && LiveWC.layer === L;
     if (typeof LiveWC !== 'undefined' && LiveWC.ok && !LiveWC.ready(b.wc)) { LiveWC.prepare(b.wc).catch(err => toast(err.message)); return toast('수채 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
-    if (!beginWatercolor(L, b.wc, sel, { ...b.wcs, medium: settings.wcMedium, angle: b.angle || 0, material: BrushShelf.live(b) })) { toast('수채화를 시작할 수 없어요. WebGL 2 지원과 그래픽 메모리를 확인하세요.'); return; }
+    if (!beginWatercolor(L, b.wc, sel, { ...b.wcs, hair:HairLab.config(b), spectral:settings.spectral!==false, medium: settings.wcMedium, angle: b.angle || 0, material: BrushShelf.live(b) })) { toast('수채화를 시작할 수 없어요. WebGL 2 지원과 그래픽 메모리를 확인하세요.'); return; }
     if (continuing) {
       try {
         const prior = LiveWC.peek((l,r) => l.ctx.getImageData(r.x,r.y,r.w,r.h), L.alphaLock);
@@ -899,7 +900,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   else if (oil) {
     const n = symCount(stroke.sym);
     stroke.oilMedium = Oil.medium(oilSet(b).medium);
-    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
+    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
     if (!stroke.oilr) { stroke = null; return toast('유화를 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
   }
   else if (rib) {
@@ -2783,7 +2784,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.21';
+const APP_VERSION = '0.1.22';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -2857,6 +2858,7 @@ function buildBrushList() {
   buildAtelierList(cur);
   $('customHead').classList.toggle('hidden', !BRUSHES.some(b => b.custom));
   const b = brushById(cur);
+  HairLab.show(b);
   $('bsWater').classList.toggle('hidden', tool !== 'live' || !b.wc);
   $('bsOil').classList.toggle('hidden', tool !== 'live' || !b.oil);
   if (tool === 'live') {
