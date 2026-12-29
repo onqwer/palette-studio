@@ -5,9 +5,9 @@ const src = fs.readFileSync(require.resolve('../oil.js'),'utf8');
 const oil = new Function(src+';return Oil;')();
 
 test('Oil controls preserve brush defaults and clamp imported values',()=>{
-  assert.equal(Object.keys(oil.defaults).length,9);
+  assert.equal(Object.keys(oil.defaults).length,10);
   assert.deepEqual(oil.medium(),oil.defaults);
-  assert.deepEqual(oil.medium({thickness:Infinity,load:-5,gloss:110}),{...oil.defaults,load:0,gloss:100});
+  assert.deepEqual(oil.medium({thickness:Infinity,transparency:140,load:-5,gloss:110}),{...oil.defaults,transparency:100,load:0,gloss:100});
 });
 
 test('Oil layer drying is gradual, optional and subordinate to manual drying',()=>{

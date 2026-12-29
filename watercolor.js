@@ -59,13 +59,13 @@ const WCGen = (() => {
 })();
 
 const wcSetOf = id => { const s = WC_SPECS[id] || WC_SPECS.basic; return { space: s.spaceX, scat: (s.scatY || 0) * 2, jr: s.jitR || 0, ja: s.jitA || 0, head: 'azTilt' }; };
-const WC_MEDIUM_DEFAULTS = { absorb:0, drying:50, viscosity:50, sediment:0, backrun:0 };
+const WC_MEDIUM_DEFAULTS = { transparency:0, drying:50, viscosity:50, sediment:0, backrun:0 };
 function wcMediumParams(values) {
   const level = key => Number.isFinite(values?.[key]) ? Math.max(0,Math.min(100,values[key]))/100 : WC_MEDIUM_DEFAULTS[key]/100;
   // Artistic response curves. Midpoints preserve the 180-tick lifetime and unit mobility.
   const speed = 2 ** (2*level('drying')-1);
-  return { seconds: Math.round(180/speed)/60, speed, mobility:2 ** (1-2*level('viscosity')),
-    absorb:level('absorb'), sediment:level('sediment'), backrun:level('backrun') };
+  return { seconds: Math.round(180/speed)/60, speed, mobility:2 ** (3-6*level('viscosity')),
+    transparency:level('transparency'), sediment:level('sediment'), backrun:level('backrun') };
 }
 
 const LiveWC = (() => {
@@ -143,8 +143,22 @@ void main() { float m = max(aB.x, aB.y); m += clamp(m, 96.0, 128.0); vec2 a = mi
 vec2 seg(out float k) { vec2 d = vA.zw - vA.xy; k = clamp(dot(vX - vA.xy, d) / max(dot(d, d), 1e-6), 0.0, 1.0); float R = mix(vB.x, vB.y, k), e = distance(vX, vA.xy + d * k); return vec2(e < R ? e / R : 1.0 + (e - R) / clamp(R, 96.0, 128.0), R); }
 `;
 
-  const FS_DIST = HEAD + SEG + `flat in vec2 vC; uniform float uNow; out vec4 o; void main() { float k; vec2 r = seg(k); if (r.x > 2.0) discard;
-  vec2 d = vA.zw - vA.xy; float w = clamp(dot(vX - vA.xy, d) / max(dot(d, d), 1e-6), -1.0, 2.0); o = vec4((r.x - 1.0) * r.y, r.x > 1.0 ? 0.0 : -mix(vB.z, vB.w, k), uNow - mix(vC.x, vC.y, w), 0.0); }`;
+  const FS_DIST = HEAD + SEG + `
+uniform sampler2D uSheet;
+uniform float uWetLoad;
+float textureAt(vec2 p) {
+  ivec2 q=ivec2(floor(p)), sz=textureSize(uSheet,0);
+  vec2 f=smoothstep(vec2(0),vec2(1),fract(p));
+  return mix(mix(texelFetch(uSheet,q%sz,0).r,texelFetch(uSheet,(q+ivec2(1,0))%sz,0).r,f.x),
+    mix(texelFetch(uSheet,(q+ivec2(0,1))%sz,0).r,texelFetch(uSheet,(q+ivec2(1))%sz,0).r,f.x),f.y);
+}
+flat in vec2 vC; uniform float uNow; out vec4 o; void main() { float k; vec2 r = seg(k); if (r.x > 2.0) discard;
+  vec2 d = vA.zw - vA.xy; float w = clamp(dot(vX - vA.xy, d) / max(dot(d, d), 1e-6), -1.0, 2.0); float pressure = mix(vB.z,vB.w,k);
+  vec2 pos = gl_FragCoord.xy;
+  float tooth=clamp((textureAt(pos/6.0)*0.65+textureAt(pos/2.0)*0.35-0.5)*3.0,-1.0,1.0);
+  float fringe = min(r.y,40.0)*pressure*(uWetLoad*uWetLoad*(0.32+0.27*tooth*smoothstep(0.25,0.5,uWetLoad))-0.09*(1.0-uWetLoad));
+  float edge=distance(vX,vA.xy+d*k)-r.y-fringe;
+  o = vec4(edge,edge>0.0 ? 0.0 : -pressure, uNow - mix(vC.x, vC.y, w), 0.0); }`;
 
   const FS_UV = HEAD + SEG + `out vec4 o; void main() { float k; vec2 r = seg(k); if (r.x > 1.0) discard; vec2 e = (vX - mix(vA.xy, vA.zw, k)) / (2.0 * r.y); float a = mix(vB.z, vB.w, k), s = sin(a), c = cos(a);
   o = vec4(c * e.x + s * e.y + 0.5, 0.5 - (s * e.x - c * e.y), 0.0, 1.0); gl_FragDepth = r.x; }`;
@@ -208,17 +222,64 @@ vec3 pigment(vec3 c, vec3 p, float m) { vec4 a, b, u, v; cube(c, a, b); cube(p, 
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 q = texelFetch(uOld, p, 0), c = texelFetch(uC, p, 0); if (texelFetch(uDist, p, 0).x > 0.0) { o = q; return; }
   float w = keep(texelFetch(uTS, p, 0).xy), a = w * q.a + (1.0 - w) * c.a, f = (1.0 - w) * c.a / max(a, 1e-4); o = vec4(a > 0.0 ? pigment(q.rgb, c.rgb, f) : c.rgb, a); }`;
 
-  const FS_COLOR = HEAD + SWAT + `uniform sampler2D uC, uD1, uD4, uSweep, uTS, uDist, uSwt, uUV; uniform int uSw; uniform vec4 uInk; uniform float uNow; uniform int uType; out vec4 o; ` + AGE + MIX + `
-void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 0.0) discard; vec4 c = texelFetch(uC, p, 0), d = texelFetch(uD1, p, 0); o = c; if (d.y <= 0.0) return;
+  const FS_COLOR = HEAD + SWAT + `uniform sampler2D uC, uD1, uD4, uSweep, uTS, uDist, uSwt, uUV, uR, uPaper, uRnd; uniform vec2 uRelief; uniform vec3 uWash; uniform int uSw; uniform vec4 uInk; uniform float uNow; uniform int uType; out vec4 o; ` + AGE + MIX + `
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 0.0) discard; vec4 c = texelFetch(uC, p, 0), d = texelFetch(uD1, p, 0); o = c;
+  // Estimate the wet front before the deposit accumulator suppresses a lighter second stroke.
+  float bloom = 0.0, depth = -texelFetch(uDist,p,0).x;
+  float tip = uType == 1 ? texelFetch(uSweep,p,0).r : 1.0;
+  if (uWash.y > 0.0 && c.a > 0.0 && tip > 0.0) {
+    float old = texelFetch(uR,p,0).r;
+    float lag = age(texelFetch(uTS,p,0).xy);
+    bloom = uWash.y * tip * smoothstep(0.04,0.22,lag) * smoothstep(0.01,0.18,old)
+          * smoothstep(0.0,0.65,uWash.z-old/1.5);
+  }
+  if (d.y > 0.0) {
   vec4 I = uInk; if (uSw == 1) I.rgb = texelFetch(uSweep, p, 0).gba; else if (uSw == 2) { vec4 s = swat(uSwt, texelFetch(uUV, p, 0).xy); I = vec4(s.rgb, uInk.a * s.a); }
   float w = keep(texelFetch(uTS, p, 0).xy); vec4 u = texelFetch(uD4, p, 0); float a0 = c.a * (1.0 - w) + u.a * w; vec3 b = a0 > 0.0 ? (c.rgb * c.a * (1.0 - w) + u.rgb * u.a * w) / a0 : I.rgb;
-  float m = (d.y * (1.0 - w) + d.x * w) * (1.0 - 0.5 * a0), add = I.a * (uType == 1 ? texelFetch(uSweep, p, 0).r : 1.0) * m, a = a0 + add;
-  o = vec4(clamp(pigment(b, I.rgb, add / (a + 1e-6)), 0.0, 1.0), min(a, 1.0)); }`;
+  float m = (d.y * (1.0 - w) + d.x * w) * (1.0 - 0.5 * a0), add = I.a * (uType == 1 ? texelFetch(uSweep, p, 0).r : 1.0) * m;
+  float wet=uWash.z;
+  if(uRelief.y>0.0 && wet<0.5){
+    float h=(255.0*texelFetch(uPaper,p%textureSize(uPaper,0),0).r-uRelief.x)/uRelief.y;
+    vec2 dist=-texelFetch(uDist,p,0).xy;
+    float press=clamp(dist.y,0.,1.)*smoothstep(-1.,12.,dist.x);
+    float fill=smoothstep(0.,0.5,wet);
+    float contact=smoothstep(-0.42,0.42,h+1.35*press-0.32+fill);
+    add*=mix(contact,1.,max(fill,smoothstep(0.,0.4,texelFetch(uR,p,0).r)));
+  }
+  float pool=wet*wet;
+  add /= 1.0+pool*0.43;
+  if (uWash.x > 0.0) {
+    ivec2 sz = textureSize(uPaper,0);
+    float pit = 1.0 - texelFetch(uPaper, p % sz, 0).r;
+    float grains = texelFetch(uRnd,(p % ivec2(256))+ivec2(16),0).r;
+    float relief = smoothstep(0.23,0.77,mix(pit,grains,0.55));
+    add *= mix(1.0,0.12+1.85*relief,uWash.x);
+  }
+  float a = a0 + add;
+  o = vec4(clamp(pigment(b, I.rgb, add / (a + 1e-6)), 0.0, 1.0), min(a, 1.0));
+  }
+  if (bloom > 0.0) {
+    // Optical approximation: dilute the interior and concentrate pigment at the advancing rim.
+    float pit = texelFetch(uPaper, (p/2)%textureSize(uPaper,0), 0).r;
+    float edge = depth - (2.0 + 4.0 * pit);
+    float rim = exp(-0.32 * edge * edge) * bloom;
+    float lift = smoothstep(0.0,3.5,edge) * bloom;
+    o.rgb *= 1.0 - 0.55 * rim;
+    o.a += (1.0-o.a) * rim;
+    o.rgb = mix(o.rgb,vec3(1.0),0.48*lift);
+  }
+}`;
 
-  const FS_WATER = HEAD + `uniform sampler2D uV, uR, uD1, uDist, uRnd; uniform vec2 uVel, uOff2; uniform float uWater; layout(location=0) out vec4 oV; layout(location=1) out vec4 oR;
+  const FS_WATER = HEAD + `uniform sampler2D uV, uR, uD1, uDist, uRnd; uniform vec2 uVel, uOff2; uniform float uWater, uBloom; uniform sampler2D uTS, uSweep; uniform int uType; uniform float uNow; layout(location=0) out vec4 oV; layout(location=1) out vec4 oR;` + AGE + `
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 v = texelFetch(uV, p, 0); float d = texelFetch(uDist, p, 0).x; if (d > 0.0) discard; float m = texelFetch(uD1, p, 0).w;
   vec2 n = textureLod(uRnd, vec2(float(p.x & 255) + 16.5, 271.5 - float(p.y & 255)) / 288.0 + uOff2, 0.0).xy * 2.0 - 1.0, u = v.xy + m * (uVel * 1e-4 * (1.0 + 0.1 * n.x) + uVel / (length(uVel) + 1e-3) * 0.1 * n.y); u *= min(10.0 / (length(u) + 0.001), 1.0); m *= uWater;
-  oV = vec4(u, min(d, v.z), v.w + m); oR = vec4(texelFetch(uR, p, 0).r + 1.5 * m); }`;
+  float old = texelFetch(uR,p,0).r;
+  if (uBloom > 0.0 && old > 0.0) {
+    float tip = uType == 1 ? texelFetch(uSweep,p,0).r : smoothstep(0.0,2.5,-d);
+    float later = smoothstep(0.04,0.22,age(texelFetch(uTS,p,0).xy));
+    m += uBloom * later * max(0.0,tip*uWater - old/1.5 - m);
+  }
+  oV = vec4(u, min(d, v.z), v.w + m); oR = vec4(old + 1.5 * m); }`;
 
   const FS_TIME = HEAD + `uniform sampler2D uTS, uD1, uDist; uniform float uNow; out vec4 o; float when() { return uNow - texelFetch(uDist, ivec2(gl_FragCoord.xy), 0).z; }
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); o = texelFetch(uDist, p, 0).x <= 0.0 && texelFetch(uD1, p, 0).z > 0.0 ? vec4(mod(floor(when() * 32.0), 2048.0), floor(fract(when() * 32.0) * 1024.0) + 1.0, 0.0, 0.0) : texelFetch(uTS, p, 0); }`;
@@ -265,11 +326,11 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; ive
       float dampPaint = smoothstep(0.02,0.25,r[i+1]) * (1.0-smoothstep(0.6,1.4,r[i+1])) * k[i+1].a;
       F += 24.0 * uFlowParams.y * front * dampPaint * later;
     }
-    F *= uFlowParams.x;
+
     float damp = clamp(max(1.0 - uSct.y * (h[0] - h[i+1]) - uSct.z * rnd(q[i+1], vec2(0.2629, 0.7435)).x, 2.0 * r[0]), 0.0, 1.0);
     P[i] = max(0.0, f * F * damp * min(1.0, pow(max(0.6 * (r[0] + r[i+1]), 0.0), 10.0))); }
   o = vec4(P[0], P[1], P[2], P[3]) / max(1.0, max(max(P[0], P[1]), max(P[2], P[3]))); }`;
-  const FS_COLLIDE = HEAD + `uniform sampler2D uV, uC, uR, uF, uS, uRnd, uPaper, uLive; uniform vec2 uEdge, uDry; uniform vec4 uOff, uMedium;
+  const FS_COLLIDE = HEAD + `uniform sampler2D uV, uC, uR, uF, uS, uRnd, uPaper, uLive; uniform vec2 uEdge, uDry; uniform vec4 uOff; uniform vec3 uMedium;
 layout(location=0) out vec4 oV; layout(location=1) out vec4 oC; layout(location=2) out vec4 oR;
 ` + NEAR + MIX + `
 const float DT = 1.0 / 60.0;
@@ -290,11 +351,11 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
   // 물: 젖은 곳끼리, 마른 종이로, 증발
   float kw = DT * 10.0 * min(pow(max(R, 0.0), 0.6), 1.0), kd = max(1.0 - R, 0.0) * DT, r1 = R;
   for (int i = 0; i < 4; i++) { float d = r[i] - R; if (r[i] > 0.0) r1 += d * kw; r1 += kd * d * (uDry.x + uDry.y * fiber(c, N4[i])); }
-  // uMedium: absorption, drying rate, mobility, sediment retention.
+  // uMedium: drying rate, mobility, sediment retention.
   float tooth = 0.0;
-  if (uMedium.x > 0.0 || uMedium.w > 0.0) tooth = 1.0 - fiber(c,ivec2(0));
-  r1 /= 1.0 + DT * uMedium.x * (0.5 + tooth);
-  float r2 = max(r1 / (1.0 + 5.0 * DT * 0.1 * uMedium.y * pow(max(r1 * f, 0.0), 5.0)), 0.0), nr = R + f * (min(r2, 10.0) - R); oR = vec4(nr);
+  if (uMedium.z > 0.0) tooth = 1.0 - fiber(c,ivec2(0));
+
+  float r2 = max(r1 / (1.0 + 5.0 * DT * 0.1 * uMedium.x * pow(max(r1 * f, 0.0), 5.0)), 0.0), nr = R + f * (min(r2, 10.0) - R); oR = vec4(nr);
   // 속도
   vec2 d = V.xy * DT; d *= min(0.9 / (length(d) + 0.001), 1.0);
   vec2 u = V.xy - d.x * (d.x > 0.0 ? V.xy - v[0].xy : v[1].xy - V.xy) - d.y * (d.y > 0.0 ? V.xy - v[2].xy : v[3].xy - V.xy);
@@ -322,13 +383,30 @@ void main() { ivec2 c = ivec2(gl_FragCoord.xy); S0 = textureSize(uV, 0) - 1; vec
     if (gap) lim = min(lim, max(-0.555556 * 0.5 * (min(v[0].z, v[1].z) + min(v[2].z, v[3].z)), 0.0)); }
   float ap = clamp(f > 0.0 ? ae * lim : ae, 0.0, 1.0);
   // 속도를 따라 안료가 옮겨간다
-  vec2 uc = V.xy * 0.1 * uMedium.z * min(min(clamp(r[0], 0.0, 1.0), clamp(r[1], 0.0, 1.0)), min(clamp(r[2], 0.0, 1.0), clamp(r[3], 0.0, 1.0))); uc *= min(0.7 / (length(uc) + 1e-6), 1.0);
+  vec2 uc = V.xy * 0.1 * uMedium.y * min(min(clamp(r[0], 0.0, 1.0), clamp(r[1], 0.0, 1.0)), min(clamp(r[2], 0.0, 1.0), clamp(r[3], 0.0, 1.0))); uc *= min(0.7 / (length(uc) + 1e-6), 1.0);
   vec4 p0 = vec4(C.rgb * C.a, C.a), pv[4]; for (int i = 0; i < 4; i++) pv[i] = vec4(k[i].rgb * k[i].a, k[i].a);
   vec4 pm = p0 - uc.x * (uc.x > 0.0 ? p0 - pv[0] : pv[1] - p0) - uc.y * (uc.y > 0.0 ? p0 - pv[2] : pv[3] - p0); float aa = clamp(pm.a, 0.0, 1.0); vec3 ca = pm.a > 0.0 ? pm.rgb / pm.a : nc;
   float s = ap + aa > 0.0 ? aa / (ap + aa) : 0.0; oC = vec4(clamp(mix(nc, ca, s), 0.0, 1.0), clamp(mix(ap, aa, s), 0.0, 1.0));
-  // Retain pigment in paper hollows as the wash loses activity.
-  if (uMedium.w > 0.0 && C.a > 0.0 && R > 0.0 && f > 0.0) {
-    float hold = uMedium.w * tooth * (1.0 - 0.75 * f);
+  // Collect at the actual wet perimeter rather than the ends of individual input segments.
+  if (f>0.0 && R>0.25 && oC.a>0.01 && nz> -9.0) {
+    float outside = R;
+    for (int j=0;j<4;j++) outside=min(outside,texelFetch(uR,at(c+N4[j]*4),0).r);
+    float ring = smoothstep(0.28,1.05,R) * (1.0-smoothstep(0.01,0.30,outside));
+    float rate=ring*f*0.070;
+    oC.a += rate*(1.0-oC.a);
+    oC.rgb *= 1.0-rate*0.45;
+  }
+  // Viscosity controls lateral exchange, independent of evaporation.
+  if (uMedium.y < 1.0 && R > 0.0) oC = mix(C,oC,uMedium.y);
+  if (uMedium.y > 1.0 && R > 0.0 && f > 0.0) {
+    vec4 avg = (pv[0]+pv[1]+pv[2]+pv[3])*0.25;
+    float spread = (uMedium.y-1.0)/7.0 * f * min(1.0,R);
+    vec4 diff = mix(vec4(oC.rgb*oC.a,oC.a),avg,spread*0.8);
+    if (diff.a > 0.0) oC = vec4(diff.rgb/diff.a,diff.a);
+  }
+  // Keep granular deposits anchored as the wash moves.
+  if (uMedium.z > 0.0 && C.a > 0.0 && R > 0.0 && f > 0.0) {
+    float hold = uMedium.z * (0.88 + 0.12 * tooth);
     oC = mix(oC, C, hold);
   }
 }`;
@@ -344,7 +422,7 @@ void main() {
   o = max(sampleWater(uA, p + uA0), sampleWater(uB, p + uB0));
 }`;
   const FS_SOAK = HEAD + `uniform sampler2D uW; uniform ivec2 uAt; layout(location=0) out vec4 oV; layout(location=1) out vec4 oR; void main() { vec4 w = texelFetch(uW, ivec2(gl_FragCoord.xy) - uAt, 0); oV = vec4(0.0, 0.0, 100.0, 0.0); oR = vec4(w.z); }`;
-  const FS_OUT = HEAD + `uniform sampler2D uC, uOrg, uSel; uniform int uLock, uUse; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = clamp(texelFetch(uC, p, 0), 0.0, 1.0), b = texelFetch(uOrg, p, 0); if (uLock > 0) c.a = b.a; c.rgb *= c.a; b.rgb *= b.a; o = uUse > 0 ? mix(b, c, texelFetch(uSel, p, 0).a) : c; }`;
+  const FS_OUT = HEAD + `uniform sampler2D uC, uOrg, uSel; uniform int uLock, uUse; uniform float uCoat; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = clamp(texelFetch(uC, p, 0), 0.0, 1.0), b = texelFetch(uOrg, p, 0); if (uLock > 0) c.a = b.a; c.rgb *= c.a; b.rgb *= b.a; o = mix(b, c, uCoat * (uUse > 0 ? texelFetch(uSel, p, 0).a : 1.0)); }`;
 
   function prog(vs, fs) {
     const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
@@ -432,8 +510,8 @@ void main() {
   let lock = false, clip = null, selT = null;
   function lay() {
     const pm = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL), put = (t, c = layer.canvas) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c); };
-    lock = !!layer.alphaLock; for (const [k, on] of [['org', lock || clip], ['sel', clip]]) if (on && !T[k]) { T[k] = image(gl.RGBA8, W, H); T.all.push(T[k]); }
-    gl.activeTexture(gl.TEXTURE7); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); put(T.C[0]); put(T.C[1]); if (lock || clip) put(T.org); if (clip) put(T.sel, clip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pm);
+    lock = !!layer.alphaLock; for (const [k, on] of [['org', lock || clip || medium.transparency > 0], ['sel', clip]]) if (on && !T[k]) { T[k] = image(gl.RGBA8, W, H); T.all.push(T[k]); }
+    gl.activeTexture(gl.TEXTURE7); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); put(T.C[0]); put(T.C[1]); if (lock || clip || medium.transparency > 0) put(T.org); if (clip) put(T.sel, clip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pm);
     soak(); shown = false; show([0, 0, W, H]); done();
   }
 
@@ -500,9 +578,33 @@ void main() {
     if (spec.type === 1) { if (!T.SWc) { add('SWc', gl.RGBA8); add('NEWc', gl.RGBA8); } gl.disable(gl.SCISSOR_TEST); wipe(T.f.SWc); }
     else if (!T.UV) { add('UV', gl.RG16F); T.zb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, T.zb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, W, H); gl.bindFramebuffer(gl.FRAMEBUFFER, T.f.UV); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.zb); }
   }
+  // Cache the median and upper relief range once per paper. A flat sheet has no gaps.
+  const reliefCache = new WeakMap();
+  function paperRelief(src) {
+    if (!src) return paperTex.full ? [196,30] : [0,0];
+    if (reliefCache.has(src)) return reliefCache.get(src);
+    const tile = document.createElement('canvas');
+    tile.width = src.width; tile.height = src.height;
+    const ctx = tile.getContext('2d');
+    ctx.drawImage(src,0,0);
+    const pixels = ctx.getImageData(0,0,tile.width,tile.height).data;
+    const hist = new Uint32Array(256);
+    for (let i=0;i<pixels.length;i+=4) hist[pixels[i]]++;
+    function percentile(q) {
+      let n = pixels.length/4*q;
+      for (let i=0;i<256;i++) if ((n-=hist[i])<=0) return i;
+      return 255;
+    }
+    const mid = percentile(.5), span = percentile(.95)-mid;
+    const range = [mid, span > 0 ? Math.max(span,30) : 0];
+    reliefCache.set(src,range);
+    return range;
+  }
+
   function begin(layerObj, w, h, specId, maps = [], sel = null, set = null, swatch = null) {
     if (!ok || gl.isContextLost()) return false;
     ensure(w, h);
+    if (layer !== layerObj) medium = wcMediumParams(set?.medium);
     if (layer !== layerObj) { clearState(); layer = layerObj; clip = sel; version++; clk = tickN = 0; lastDep = -1e9; unpark(); lay(); }
     else if (!wet) { flush(); clk += Math.max(0, Math.floor((performance.now() - last) * 0.06)); tickN = clk; }
     last = performance.now();
@@ -517,7 +619,10 @@ void main() {
     }
     studioTip = replaceMaterial(studioTip,set?.material?.tip);
     studioPaper = replaceMaterial(studioPaper,set?.material?.paper);
-    medium = wcMediumParams(set?.medium);
+    medium = {...wcMediumParams(set?.medium),relief:paperRelief(set?.material?.paper)};
+    const excess = Math.max(0,medium.sediment-0.5);
+    const limit = 0.34;
+    if (excess) medium.sediment=0.5+limit*(1-Math.exp(-excess/limit));
     FREEZE = medium.seconds;
     LIFE = Math.round(FREEZE * 60);
     spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set);
@@ -605,7 +710,13 @@ void main() {
     gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
 
     const pull = (f, t) => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, q[0], q[1], q[0], q[1], q[2], q[3]); };
-    wipe(T.f.DI, [1e3, 0, 1e3, 0]); batch(spec.type === 1 ? pr.dab : pr.dist, T.f.DI, fresh, spec.type === 1 ? null : gl.MIN, u => gl.uniform1f(u.uNow, t));
+    wipe(T.f.DI, [1e3, 0, 1e3, 0]); batch(spec.type === 1 ? pr.dab : pr.dist, T.f.DI, fresh, spec.type === 1 ? null : gl.MIN, u => {
+      gl.uniform1f(u.uNow,t);
+      if(spec.type!==1){
+        gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,studioPaper||paperTex);
+        gl.uniform1i(u.uSheet,0);gl.uniform1f(u.uWetLoad,water);
+      }
+    });
     const time = u => gl.uniform1f(u.uNow, t), step = (k, P, tx, set) => { const f = k === 'TS' ? T.f.S : T.f.X; pass(pr[P], f, tx, u => { time(u); if (set) set(u); }); pull(f, T[k]); };
     const SW = swt && spec.type === 1 ? 'SWc' : 'SW', NW = swt && spec.type === 1 ? 'NEWc' : 'NEW';
     if (spec.type === 1) {
@@ -619,8 +730,8 @@ void main() {
     step('D1', 'depo', { uOld: T.D1, uSweep: T[SW], uDist: T.DI, uTS: T.TS }, u => { gl.uniform1f(u.uFlow, flow); gl.uniform1f(u.uInkA, ink[3] ?? 1); gl.uniform2f(u.uPA, ...spec.pAlpha); gl.uniform1i(u.uType, spec.type); });
     step('D4', 'under', { uOld: T.D4, uC: cur('C'), uTS: T.TS, uDist: T.DI, uMix: mixTex });
     align(); if (stale) { flipAll(); stale = false; } const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
-    pass(pr.color, T.f.C[w], { uC: cur('C'), uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); });
-    pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex }, u => { gl.uniform1f(u.uWater, water); gl.uniform2f(u.uVel, ...vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
+    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); });
+    pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex, uTS:T.TS, uSweep:T[SW] }, u => { time(u); gl.uniform1i(u.uType,spec.type); gl.uniform1f(u.uBloom,medium.backrun); gl.uniform1f(u.uWater, water); gl.uniform2f(u.uVel, ...vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
     step('TS', 'time', { uTS: T.TS, uD1: T.D1, uDist: T.DI });
     gl.disable(gl.SCISSOR_TEST); batch(pr.mark, T.f.F, fresh, gl.MAX, u => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.D1); gl.uniform1i(u.uD1, 0); }, T.fw, T.fh);
     gl.disable(gl.SCISSOR_TEST); fresh = []; stamps = []; shown = false;
@@ -662,15 +773,15 @@ void main() {
     const s = spec, common = { uRnd: rndTex, uPaper: studioPaper || paperTex };
     for (let i = 0; i < count; i++) {
       tick++; const off = [0, 1, 2, 3].map(() => Math.random());
-      pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uTS: T.TS, ...common }, u => { gl.uniform2f(u.uFlowParams, medium.mobility, medium.backrun); gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
-      pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform4f(u.uMedium, medium.absorb, medium.speed, medium.mobility, medium.sediment); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
+      pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uTS: T.TS, ...common }, u => { gl.uniform2f(u.uFlowParams, medium.mobility, water > 0 ? medium.backrun : 0); gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
+      pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform3f(u.uMedium, medium.speed, medium.mobility, medium.sediment); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
       flipAll(); stale = true;
     }
     gl.disable(gl.SCISSOR_TEST); shown = false;
   }
   function show(q = area(bbox)) {
     if (shown || !T) return; if (q[2] <= 0 || q[3] <= 0) return;
-    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q); pass(pr.out, T.f.O, { uC: cur('C'), uOrg: lock || clip ? T.org : cur('C'), uSel: clip ? T.sel : cur('C') }, u => { gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1i(u.uUse, clip ? 1 : 0); }); gl.disable(gl.SCISSOR_TEST); shown = true;
+    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q); pass(pr.out, T.f.O, { uC: cur('C'), uOrg: lock || clip || medium.transparency > 0 ? T.org : cur('C'), uSel: clip ? T.sel : cur('C') }, u => { gl.uniform1f(u.uCoat, 1-medium.transparency); gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1i(u.uUse, clip ? 1 : 0); }); gl.disable(gl.SCISSOR_TEST); shown = true;
   }
   const done = () => { gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); };
 
@@ -714,8 +825,8 @@ void main() {
     const rect = { x, y, w, h }, before = get(layer, rect), S = clip ? clip.getContext('2d').getImageData(x, y, w, h).data : null, out = new ImageData(new Uint8ClampedArray(before.data), w, h), d = out.data;
     for (let i = 0; i < px.length; i += 4) {
       let a = alphaLock ? d[i + 3] : px[i + 3];
-      if (S && S[i + 3] < 255) {
-        const s = S[i + 3] / 255; if (!s) continue; const A = d[i + 3] * (1 - s) + a * s; if (A > 0) for (let k = 0; k < 3; k++) px[i + k] = Math.round((d[i + k] * d[i + 3] * (1 - s) + px[i + k] * a * s) / A); a = Math.round(A);
+      if (medium.transparency > 0 || (S && S[i + 3] < 255)) {
+        const s = (1 - medium.transparency) * (S ? S[i + 3] / 255 : 1); if (!s) continue; const A = d[i + 3] * (1 - s) + a * s; if (A > 0) for (let k = 0; k < 3; k++) px[i + k] = Math.round((d[i + k] * d[i + 3] * (1 - s) + px[i + k] * a * s) / A); a = Math.round(A);
       }
       if (Math.max(Math.abs(d[i] - px[i]), Math.abs(d[i + 1] - px[i + 1]), Math.abs(d[i + 2] - px[i + 2])) * a <= 255 && a === d[i + 3]) continue;
       d[i] = px[i]; d[i + 1] = px[i + 1]; d[i + 2] = px[i + 2]; d[i + 3] = a;
@@ -726,6 +837,6 @@ void main() {
   return {
     init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, setWater, waterOf,
     begin,
-    get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
+    get translucent() { return medium.transparency > 0; }, get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
   };
 })();

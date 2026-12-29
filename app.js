@@ -774,7 +774,7 @@ function strokeTo(st, x, y, p, tiltInfo) {
   flushFirst(st);
 
   const spacing = st.mode === 'smudge' ? (st.brush.smudgeSpacing ?? st.brush.spacing) : st.brush.spacing;
-  const stepAt = pp => st.oilr ? Math.max(1, (st.stepSize ?? st.size) * Oil.spacing(st.size, st.oilq)) : Math.max(st.minStep || 0.35, (st.frg && st.stepSize != null ? st.stepSize : dabParams(st, pp, null).size) * spacing * (st.brush.spacingK || 1) * (st.brush.atelier ? st.brush.aspect || 1 : 1));
+  const stepAt = pp => st.oilr ? Math.max(1, (st.stepSize ?? st.size) * Oil.spacing(st.size)) : Math.max(st.minStep || 0.35, (st.frg && st.stepSize != null ? st.stepSize : dabParams(st, pp, null).size) * spacing * (st.brush.spacingK || 1) * (st.brush.atelier ? st.brush.aspect || 1 : 1));
 
   let since = st.carry, traveled = 0, step = stepAt(st.lp);
   const t0 = st.dd && st.dd.t && tiltInfo ? st.lt : null;
@@ -830,6 +830,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   let mode = tool === 'eraser' || wipe || (L.isMask && Masks.hide && tool === 'brush') ? 'erase' : tool === 'smudge' ? 'smudge' : tool === 'live' ? 'live' : 'paint';
   if (L.isMask && mode === 'live') { toast('마스크에는 픽셀 브러시나 지우개를 선택하세요'); return; }
   const oil = mode === 'live' && !!b.oil;
+  if (mode === 'live' && (oil ? oilSet(b).medium : settings.wcMedium)?.transparency >= 100) return;
   if (oil && !(useGL && typeof Oil !== 'undefined' && Oil.ok)) return toast('유화를 쓰려면 WebGL 2 그래픽 엔진이 필요해요.');
   if (oil && !Oil.ready(b.oil)) { Oil.prepare(b.oil).catch(err => toast(err.message)); return toast('유화 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
   const rib = !!b.rib && (mode === 'paint' || mode === 'erase');
@@ -841,7 +842,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   if (typeof PaintInside !== 'undefined' && PaintInside.on && mode !== 'smudge' && !L.isMask) { const r = PaintInside.clip(pt); if (r === false) return; if (r) sel = r; }
   if (oil) mode = 'paint';
 
-  if (typeof LiveWC !== 'undefined' && LiveWC.layer && (mode !== 'live' || LiveWC.layer !== L || LiveWC.clip !== sel)) liveBake();
+  if (typeof LiveWC !== 'undefined' && LiveWC.layer && (mode !== 'live' || LiveWC.layer !== L || LiveWC.clip !== sel || LiveWC.translucent || settings.wcMedium?.transparency > 0)) liveBake();
   if (mode === 'live') {
     const continuing = typeof LiveWC !== 'undefined' && LiveWC.layer === L;
     if (typeof LiveWC !== 'undefined' && LiveWC.ok && !LiveWC.ready(b.wc)) { LiveWC.prepare(b.wc).catch(err => toast(err.message)); return toast('수채 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
@@ -899,7 +900,6 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
     const n = symCount(stroke.sym);
     stroke.oilMedium = Oil.medium(oilSet(b).medium);
     stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
-    stroke.oilq = oilSet(b).quality;
     if (!stroke.oilr) { stroke = null; return toast('유화를 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
   }
   else if (rib) {
@@ -2783,7 +2783,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.19';
+const APP_VERSION = '0.1.20';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -3878,8 +3878,9 @@ $('paperScale').oninput = e => setPaper({ scale: parseFloat(e.target.value) });
 (() => {
   const host = $('wcMedium'), rows = [];
   const medium = settings.wcMedium = {...WC_MEDIUM_DEFAULTS,...settings.wcMedium};
+  delete medium.absorb;
   for (const [key,name] of Object.entries({
-    absorb:'종이 흡수율', drying:'건조 속도', viscosity:'물감 점도', sediment:'안료 침전', backrun:'백런 강도'
+    transparency:'물감 투명도', drying:'건조 속도', viscosity:'물감 점도', sediment:'안료 침전', backrun:'백런 강도'
   })) {
     const label = document.createElement('label'), input = document.createElement('input');
     const out = document.createElement('span');
@@ -3894,7 +3895,7 @@ $('paperScale').oninput = e => setPaper({ scale: parseFloat(e.target.value) });
     label.append(name+' ',out,input);
     label.className='paint-range';
     out.id='wcMaterial'+key+'Val';
-    (['absorb','drying'].includes(key) ? $('wcPaper') : host).append(label);
+    (key === 'drying' ? $('wcPaper') : host).append(label);
     rows.push([key,input]);
   }
   $('wcMediumReset').onclick = () => {
@@ -4018,7 +4019,7 @@ $('acWetWater').onclick = () => changeMoisture(false, false);
 $('acDryOil').onclick = () => changeMoisture(true, true);
 $('acWetOil').onclick = () => changeMoisture(true, false);
 
-const oilSet = b => ({ quality: 0, fiber: true, ...b.oil0, ...((settings.oilSet || {})[b.id]) });
+const oilSet = b => ({ fiber: true, ...b.oil0, ...((settings.oilSet || {})[b.id]) });
 const setOil = (k, v) => { const b = brushById(settings.tools.live.brushId); if (!b.oil) return; settings.oilSet = { ...settings.oilSet, [b.id]: { ...oilSet(b), [k]: v } }; saveSettings(); };
 function showOilState(layer) {
   const wet = Oil.wetness(layer);
@@ -4026,7 +4027,7 @@ function showOilState(layer) {
 }
 const oilInputs = new Map();
 for (const [key,name] of Object.entries({
-  thickness:'물감 두께', viscosity:'점도', load:'물감 적재량', consumption:'물감 소모율',
+  transparency:'물감 투명도', thickness:'물감 두께', viscosity:'점도', load:'물감 적재량', consumption:'물감 소모율',
   pickup:'안료 흡착력', bristles:'붓결 강도', tooth:'캔버스 요철', gloss:'광택', drying:'자동 건조 속도'
 })) {
   const label=document.createElement('label'), input=document.createElement('input'), out=document.createElement('span');
@@ -4055,7 +4056,6 @@ $('bsOil').addEventListener('toggle',()=>{
     if (host.getClientRects().length && doc && activeLayer()) showOilState(activeLayer());
   },500);
 });
-$('optOilQual').onchange = e => setOil('quality', +e.target.value);
 $('optOilFiber').onchange = e => { setOil('fiber', e.target.value === '1'); syncLiveOptions(); };
 function syncLiveOptions() {
   const lb = brushById(settings.tools.live.brushId), os = oilSet(lb);
@@ -4067,7 +4067,7 @@ function syncLiveOptions() {
       input.oninput();
     }
   }
-  $('optOilQual').value = os.quality; $('optOilFiber').value = os.fiber ? '1' : '0'; $('optOilQual').disabled = $('optOilFiber').disabled = !lb.oil;
+  $('optOilFiber').value = os.fiber ? '1' : '0'; $('optOilFiber').disabled = !lb.oil;
   const water = Math.round((settings.water ?? 0.6) * 100);
   $('optWater').value = water;
   $('optWaterVal').textContent = water + '%';

@@ -11,7 +11,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=0.1.19">
+<link rel="stylesheet" href="style.css?v=0.1.20">
 <title>Palette Studio</title>
 </head>
 <body>
@@ -170,9 +170,9 @@
       <div class="row-btns"><button id="acDryWater">말리기</button><button id="acWetWater">다시 적시기</button></div>
     </div>
     <small>모든 수채화 붓에 다음 획부터 적용</small>
-    <details class="paint-group"><summary>종이와 건조</summary><div id="wcPaper"></div></details>
+    <details class="paint-group"><summary>건조</summary><div id="wcPaper"></div></details>
     <details class="paint-group"><summary>물감과 번짐</summary><div id="wcMedium"></div>
-      <small>백런은 젖은 색 위에 물이 많은 획을 더할 때 나타납니다.</small>
+      <small>물이 적으면 필압과 종이 결에 따라 붓자국이 끊깁니다. 백런은 젖은 색 위에 물이 많은 획을 그을 때 색이 가장자리로 밀려나는 효과입니다.</small>
     </details>
     <button type="button" class="paint-reset" id="wcMediumReset">수채화 재료 초기화</button>
   </div>
@@ -180,7 +180,6 @@
 <details class="menu-fold hidden" id="bsOil"><summary>유화</summary>
   <div class="paint-settings">
     <label class="paint-range">페인트 혼합 <span id="optOilMixVal">50%</span><input type="range" id="optOilMix" min="0" max="100" value="50"></label>
-    <label>유화 품질 <select id="optOilQual"><option value="0">양호</option><option value="1">개선</option><option value="2">최고</option></select></label>
     <div class="paint-layer">
       <small id="oilState"></small>
       <div class="row-btns"><button id="acDryOil">말리기</button><button id="acWetOil">다시 적시기</button></div>
@@ -192,7 +191,7 @@
       <div id="oilSurface"></div>
     </details>
     <details class="paint-group"><summary>자동 건조</summary><div id="oilDrying"></div>
-      <small>마지막 획부터 레이어 전체의 혼색이 점차 줄어듭니다.</small>
+      <small>마지막 획부터 레이어 전체의 혼합과 흡착이 점차 줄어듭니다.</small>
     </details>
     <button type="button" class="paint-reset" id="oilMediumReset">현재 붓의 유화 재료 초기화</button>
   </div>
@@ -574,15 +573,15 @@
 </script>
 <script src="look.js"></script>
 <script src="artfile.js"></script>
-<script src="procgen.js?v=0.1.19"></script>
+<script src="procgen.js?v=0.1.20"></script>
 <script src="brushio.js"></script>
 <script src="palettes.js"></script>
 <script src="glstroke.js"></script>
 <script src="livebrush.js"></script>
 <script src="brushpack.js"></script>
-<script src="watercolor.js?v=0.1.19"></script>
+<script src="watercolor.js?v=0.1.20"></script>
 <script src="mixer.js"></script>
-<script src="oil.js?v=0.1.19"></script>
+<script src="oil.js?v=0.1.20"></script>
 <script src="ribbon.js"></script>
 <script src="dynrange.js"></script>
 <script src="blend.js"></script>
@@ -590,11 +589,11 @@
 <script src="penlog.js"></script>
 <script src="vector.js"></script>
 <script src="jpgenc.js"></script>
-<script src="app.js?v=0.1.19"></script>
+<script src="app.js?v=0.1.20"></script>
 <script src="atelierlib.js"></script>
 <script src="vectrim.js"></script>
 <script src="swatch.js"></script>
-<script src="veclayer.js?v=0.1.19"></script>
+<script src="veclayer.js?v=0.1.20"></script>
 <script src="gallery.js"></script>
 <script src="tools.js"></script>
 <script src="liquify.js"></script>
@@ -606,12 +605,12 @@
 <script src="aids.js"></script>
 <script src="axissnap.js"></script>
 <script src="touchkey.js"></script>
-<script src="ui.js?v=0.1.19"></script>
+<script src="ui.js?v=0.1.20"></script>
 <script src="pcurve.js"></script>
 <script src="brushctl.js"></script>
 <script src="brushlib.js"></script>
 <script src="brushdial.js"></script>
-<script src="brushicons.js?v=0.1.19"></script>
+<script src="brushicons.js?v=0.1.20"></script>
 <script src="pentool.js"></script>
 </body>
 </html>
