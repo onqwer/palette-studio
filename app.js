@@ -2784,7 +2784,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.22';
+const APP_VERSION = '0.1.23';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -2924,12 +2924,12 @@ function buildAtelierList(cur) {
     for (const [k, n, c] of cats) {
       const bt = document.createElement('button'); bt.className = 'cat-row';
       bt.innerHTML = '<span></span><span class="n"></span><span>›</span>'; bt.children[0].textContent = n; bt.children[1].textContent = c;
-      bt.onclick = () => go(k); nav.appendChild(bt);
+      bt.dataset.category = k; bt.onclick = () => go(k); nav.appendChild(bt);
     }
     return;
   }
   const back = document.createElement('button'); back.className = 'cat-back';
-  back.textContent = '← ' + cats.find(c => c[0] === cat)[1]; back.onclick = () => go(null); nav.appendChild(back);
+  back.textContent = '← 전체 목록  ·  ' + cats.find(c => c[0] === cat)[1]; back.onclick = () => go(null); nav.appendChild(back);
   if (cat === '__wc' || cat === '__oil') for (const b of BRUSHES.filter(b => (cat === '__wc' ? b.wc : b.oil) && !b.saved && !brushHidden(b))) fl.appendChild(brushCard(b, cur));
   if (cat === '__fav' || cat === '__hide') for (const b of cat === '__fav' ? favs : hid) fl.appendChild(brushCard(b, cur));
   if (cat.startsWith('lib:')) {
