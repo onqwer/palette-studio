@@ -546,3 +546,6 @@ label.tip-softness input[type=range] {
 .paint-direction { display:grid; grid-template-columns:76px minmax(0,1fr); gap:16px; align-items:center; padding:10px 0; }
 #wcDial { width:76px; height:76px; border:1px solid var(--accent); color:var(--accent); border-radius:50%; touch-action:none; padding:0; }
 #wcArrow { display:block; font-size:32px; }
+
+#photoStudioLink { display:inline-flex;align-items:center;min-height:44px;padding:0 15px;border-radius:8px;background:#126452;color:white;font-size:15px;font-weight:600;text-decoration:none;touch-action:manipulation }
+@media(max-width:540px){.gal-head>div{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}.gal-head select{max-width:100%}}

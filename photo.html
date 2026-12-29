@@ -11,19 +11,120 @@
 #pick:focus-within{outline:3px solid orange}
 #stage[hidden]{display:none}
 </style>
-<label id=pick>사진 선택<input id=file type=file accept="image/*"></label>
+<a href="./index.html#gallery" style="display:inline-block;padding:14px;color:#125e52;margin-right:10px">‹ 갤러리</a><label id=pick>사진 선택<input id=file type=file accept="image/*"></label>
 <p id=note>사진은 이 기기에서만 처리됩니다. 사진을 선택하면 원본과 보정 결과를 비교할 수 있습니다.</p>
 <div id=stage hidden><header><div><small>PALETTE STUDIO　 /　 사진 단순화</small><h1>색면과 윤곽 · 자동 보호</h1></div>
 <nav><button>전체</button><button>중앙 확대</button></nav></header>
 <div id=tools>
 <label>모양 보정<input type=range min=0 max=100 step=10 value=70 id=amt><output id=val>70%</output></label>
-<label>색상 단순화<input type=range min=0 max=5 step=1 value=0 id=colors><output id=colorVal>유지</output></label><label>선 농도<input type=range min=0 max=100 value=85 id=opacity><output id=pct>85%</output></label>
+<label>색상 단순화<input type=range min=0 max=5 step=1 value=0 id=colors><output id=colorVal>유지</output></label><label>명도 단순화<input type=range min=0 max=5 step=1 value=0 id=tone><output id=toneVal>유지</output></label><label>선 농도<input type=range min=0 max=100 value=85 id=opacity><output id=pct>85%</output></label>
 <label>선 굵기<input type=range min=20 max=220 value=100 id=weight><output id=widthVal>100%</output></label>
 <label>내부 선<input type=range min=0 max=100 value=30 id=detail><output id=dval>30%</output></label>
 <label style="font-size:14px"><input type=checkbox id=map style="width:auto">보호 영역 보기</label><button id=reset>초기화</button></div>
 <main></main>
 <footer><span id=status>색면을 준비하고 있습니다.</span><div class=actions><button id=solo>결과만 보기</button><select id=kind aria-label="PNG 종류"><option>합성</option><option>색면</option><option>투명 선화</option></select><select id=resolution aria-label="저장 크기"><option>NORMAL_SIZE</option><option selected>LARGE_SIZE</option></select><button id=save disabled>PNG 저장</button></div></footer>
 </div><script>
+/*
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the PhotoCraft contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+MIT License
+
+Copyright (c) 2026 ArtCraft Team and the craft-libs contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+*/
+/* Browser ports, RGB only. Upstream sources and MIT notices below.
+PhotoCraft fbd7b456f8f2925c7691d54fbb7c5ab0c5ed725e
+crates/algo/src/stylize.rs find_edges, artistic_fx.rs posterize
+craft-libs 85407fa6e7196f6c7801171c27ee1480f381585f
+crates/cutout/src/curves.rs round_off, signed_area, fit area guard
+*/
+function pcArea(p){
+ if(!p.length)return 0;
+ const [x,y]=p[0];let sum=0;
+ for(let i=1;i<p.length-1;i++){
+  sum+=(p[i][0]-x)*(p[i+1][1]-y)-(p[i][1]-y)*(p[i+1][0]-x)
+ }
+ return sum/2
+}
+function pcGuard(p,q){
+ const a=pcArea(p),b=pcArea(q);
+ return a*b<=0||Math.abs(b)<Math.abs(a)/2?p:q
+}
+function pcRound(p,closed,r){
+ // Palette Studio includes the duplicated closing point.
+ const n=p.length-Number(closed);
+ if(!r||n<3)return p;
+ let src=p.slice(0,n);
+ for(let k=0;k<2;k++){
+  src=src.map((point,i)=>{
+   const span=closed?Math.min(r,(n-1)>>1):Math.min(r,i,n-1-i);
+   if(!span)return point;
+   let x=0,y=0;
+   for(let j=-span;j<=span;j++){
+    const v=src[(i+j+n)%n];x+=v[0];y+=v[1]
+   }
+   return [x/(2*span+1),y/(2*span+1)]
+  })
+ }
+ if(closed)src.push(src[0]);
+ return src
+}
+function pcPosterize(value,levels){
+ const steps=Math.max(1,levels-1);
+ return Math.round(Math.min(1,Math.max(0,value))*steps)/steps
+}
+function pcEdges(d,w,h){
+ const src=d.slice();
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const mid=(y*w+x)*4,l=x?-4:0,r=x<w-1?4:0,t=y?-4*w:0,b=y<h-1?4*w:0;
+  for(let c=0;c<3;c++){
+   const i=mid+c;
+   const gx=src[i+t+r]+2*src[i+r]+src[i+b+r]-src[i+t+l]-2*src[i+l]-src[i+b+l];
+   const gy=src[i+b+l]+2*src[i+b]+src[i+b+r]-src[i+t+l]-2*src[i+t]-src[i+t+r];
+   d[i]=255-Math.min(255,Math.sqrt(gx*gx+gy*gy))
+  }
+ }
+}
+
+
 const picker=document.querySelector('#file'),stage=document.querySelector('#stage'),note=document.querySelector('#note');
 const template=stage.innerHTML;
 picker.onchange=async()=>{
@@ -50,16 +151,7 @@ picker.onchange=async()=>{
 };
 async function studio(source,FRAME_W,FRAME_H,FACE_BOXES,VIEWS){
  function boundary(big){
- const c=reduce(big),ctx=c.getContext('2d'),im=ctx.getImageData(0,0,W,H),d=im.data,copy=d.slice();
- for(let i=0;i<N;i++){
- let m=0;
- for(const j of [i%W?i-1:i,i>=W?i-W:i]){
- let v=0;
- for(let k=0;k<3;k++)v+=(copy[i*4+k]-copy[j*4+k])**2;
- m=Math.max(m,Math.sqrt(v/3))
- }
- d[i*4]=d[i*4+1]=d[i*4+2]=255*(1-ramp((m-9)/72))
- }
+ const c=reduce(big),ctx=c.getContext('2d'),im=ctx.getImageData(0,0,W,H),d=im.data;pcEdges(d,W,H);
  ctx.putImageData(im,0,0);return c
  }
 
@@ -269,15 +361,15 @@ async function run(){
  for(const ch of chains)ch.pts=ch.keys.map(i=>[x[i],y[i]])}
  function fit({pts,left,right,closed},t){
  if(pts.length<3)return pts;
- let s=pts;
+ let s=pcRound(pts,closed,Math.round(2*t));
  if(pts.length>85&&Math.min(area[left],area[right])>850){
  const span=Math.min(32,Math.round(3+t*24)),n=pts.length;
- s=pts.map(([x,y],i)=>{
+ s=s.map(([x,y],i)=>{
  const r=Math.min(span,i,n-i-1);
  if(!r)return [x,y];
  let dx=0,dy=0,w=0;
  for(let j=-r;j<=r;j++){
- const [a,b]=pts[i+j],k=(r+1-Math.abs(j));dx+=k*(a-x);dy+=k*(b-y);w+=k}
+ const [a,b]=s[i+j],k=(r+1-Math.abs(j));dx+=k*(a-x);dy+=k*(b-y);w+=k}
  const m=Math.min(1,4*w/(Math.hypot(dx,dy)||1));return [x+dx*m/w,y+dy*m/w]})}
  const keep=new Set([0,s.length-1]),stack=[[0,s.length-1]];
  while(stack.length){
@@ -299,7 +391,7 @@ async function run(){
  const count=Math.min(10,Math.max(2,Math.ceil(Math.hypot(x-u,y-v)/.7)));
  for(let k=0;k<=count;k++){const f=k/count,z=1-f;
  smooth.push([x*z*z+2*z*f*b[0]+u*f*f,y*z*z+2*z*f*b[1]+v*f*f])}}
- smooth.push(closed?smooth[0]:path[len-1]);return smooth
+ smooth.push(closed?smooth[0]:path[len-1]);return closed?pcGuard(pts,smooth):smooth
 
  }
  function colorGroups(pal,area,level){
@@ -341,7 +433,13 @@ async function run(){
  split(rows);return out
 }
 function render(t){settle(t);
- const tones=colorGroups(pal,area,+document.getElementById('colors').value);window.groupCount=colorGroups.count;window.paths=[];
+ const tones=colorGroups(pal,area,+document.getElementById('colors').value).slice();window.groupCount=colorGroups.count;
+ const levels=[0,32,16,10,7,5][+document.getElementById('tone').value];
+ if(levels)for(let i=1;i<tones.length;i++){
+ const c=tones[i],y=.299*c[0]+.587*c[1]+.114*c[2],target=255*pcPosterize(y/255,levels);
+ const scale=Math.min(1,...c.map(v=>v>y?(255-target)/(v-y):v<y?-target/(v-y):1));
+ tones[i]=c.map(v=>target+(v-y)*scale)
+ }window.paths=[];
  const rows=Array.from({length:H*8},()=>[]);let segments=0;
  for(const ch of chains){
  const p=fit(ch,t);window.paths.push([p,pal[ch.left],pal[ch.right],area[ch.left],area[ch.right],tones[ch.left],tones[ch.right]]);segments+=p.length-1;
@@ -358,7 +456,7 @@ function render(t){settle(t);
  const row=rows[2*y+z].sort((a,b)=>a[0]-b[0]);let id=ids[(y>>2)*W],k=0;
  for(let x=0;x<8*W;x++){
  while(k<row.length&&row[k][0]<=(x+.5)/8)id=row[k++][1];
- const p=tones[id],j=(x>>1)*3;const l=3*id,lit=Math.max(-37,Math.min(37,slope[l]*x/8+slope[l+1]*y/4+slope[l+2]));
+ const p=tones[id],j=(x>>1)*3;const l=3*id,lit=levels?0:Math.max(-37,Math.min(37,slope[l]*x/8+slope[l+1]*y/4+slope[l+2]));
  sums[j]+=p[0]+lit;sums[j+1]+=p[1]+lit;sums[j+2]+=p[2]+lit}}
  for(let x=0;x<W*4;x++){const i=4*(y*W*4+x);for(let k=0;k<3;k++)d[i+k]=sums[x*3+k]/4;d[i+3]=255}}
  ctx.putImageData(im,0,0);return c}
@@ -380,6 +478,7 @@ function reduce(src){
 const clip=x=>Math.max(0,Math.min(1,x)),ramp=x=>clip(x)**2*(3-2*clip(x));
 function prepare(img){
  const ink=draw(canvas(),img).getImageData(0,0,W,H).data;
+ for(let i=0;i<ink.length;i+=4)ink[i]=(ink[i]+ink[i+1]+ink[i+2])/3;
  const lum=c=>.299*c[0]+.587*c[1]+.114*c[2];
  styles=[];
  for(let [p,a,b,areaA,areaB,ca,cb] of window.paths){
@@ -507,10 +606,11 @@ function paint(){
  const ctx=high.getContext('2d',{willReadFrequently:true});ctx.resetTransform();ctx.clearRect(0,0,4*W,4*H);ctx.drawImage(large,0,0);lines(ctx);results[3]=reduce(high);
  $('#pct').value=$('#opacity').value+'%';$('#widthVal').value=$('#weight').value+'%';$('#dval').value=$('#detail').value+'%';display(current)}
 function colorLabel(){
+ const l=+$('#tone').value;$('#toneVal').value=l?[0,32,16,10,7,5][l]+'단계':'유지';
  const n=+$('#colors').value;
  $('#colorVal').value=n?n+'단계':'유지'
 }
-$('#colors').oninput=()=>{colorLabel();$('#amt').oninput({target:$('#amt')})};
+$('#tone').oninput=$('#colors').oninput=()=>{colorLabel();$('#amt').oninput({target:$('#amt')})};
 async function load(t){colorLabel();
  const key=++latest;$('#val').value=t+'%';$('#status').textContent='계산 중';$('#save').disabled=true;
  if(key!==latest)return;
@@ -526,7 +626,7 @@ document.querySelectorAll('header button').forEach((b,i)=>b.onclick=()=>display(
 $('#amt').oninput=e=>{clearTimeout(timer);++latest;const t=+e.target.value;$('#val').value=t+'%';$('#save').disabled=true;timer=setTimeout(()=>load(t),120)};
 for(const k of ['opacity','weight','detail'])$('#'+k).oninput=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(paint)};
 $('#solo').onclick=e=>e.target.textContent=$('main').classList.toggle('solo')?'비교 보기':'결과만 보기';
-$('#reset').onclick=()=>{$('#map').checked=false;toggleMap();clearTimeout(timer);for(const k of ['opacity','weight','detail','amt','colors'])$('#'+k).value=$('#'+k).defaultValue;load(70)};
+$('#reset').onclick=()=>{$('#map').checked=false;toggleMap();clearTimeout(timer);for(const k of ['opacity','weight','detail','amt','colors','tone'])$('#'+k).value=$('#'+k).defaultValue;load(70)};
 function exportLayer(k,big){
  let src=k===0?high:large;
  if(k===2){src=canvas(4*W,4*H);lines(src.getContext('2d'))}
