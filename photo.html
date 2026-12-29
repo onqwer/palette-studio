@@ -1,0 +1,562 @@
+<!doctype html><html lang=ko><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>자동 색면 보정 · 사진 단순화</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:22px 2vw;background:#f4f3ef;color:#233534;font:15px system-ui;max-width:2000px}header,nav,#tools,footer,.actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}header,footer{justify-content:space-between}small{color:#156555;font-size:12px;font-weight:700;letter-spacing:2px}h1{font-size:24px;margin:4px 0 10px;letter-spacing:-1px}button,a,select{font:inherit;font-size:14px;color:inherit;background:white;cursor:pointer;border:1px solid #d8dcd6;border-radius:9px;padding:9px 14px;text-decoration:none}.on,#save{background:#135e52;color:white}#tools{padding:14px 0 18px;gap:14px 26px}label{display:flex;align-items:center;gap:9px}input{width:clamp(95px,10vw,220px);accent-color:#135e52}output{font-variant-numeric:tabular-nums;color:#156555;min-width:42px}main{display:grid;gap:12px;grid-template-columns:repeat(4,1fr)}section{background:white;padding:9px;border-radius:13px;min-width:0}section:last-child{outline:2px solid #287764}canvas{display:block;width:100%;border-radius:5px}section a{float:right;border:none;padding:5px 4px;color:#176755;font-size:12px}h3{font-size:15px;padding:4px;margin:0 0 7px}footer{color:#576964;font-size:13px;margin-top:16px}#status{color:#126452}button:disabled{opacity:.45}#tools button{margin-left:auto}main.solo{display:block;max-width:960px;margin:auto}main.solo section:not(:last-child){display:none}
+@media(max-width:1000px){main{grid-template-columns:repeat(2,1fr)}#tools{gap:10px;justify-content:space-between}}@media(max-width:600px){main{grid-template-columns:1fr}section:last-child{grid-row:1}body:has(#map:checked) section:first-child{grid-row:1}body:has(#map:checked) section:last-child{grid-row:2}label{width:100%;justify-content:space-between}input{width:55vw}button,a,select{font-size:13px;padding:8px}h1{font-size:22px}}
+</style>
+<style>
+@media(max-width:1100px){main{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:540px){main{grid-template-columns:1fr}}
+#pick{display:inline-block;background:#125e52;color:white;border-radius:10px;padding:14px 20px;cursor:pointer}
+#file{position:absolute;width:1px;height:1px;opacity:0}
+#pick:focus-within{outline:3px solid orange}
+#stage[hidden]{display:none}
+</style>
+<label id=pick>사진 선택<input id=file type=file accept="image/*"></label>
+<p id=note>사진은 이 기기에서만 처리됩니다. 사진을 선택하면 원본과 보정 결과를 비교할 수 있습니다.</p>
+<div id=stage hidden><header><div><small>PALETTE STUDIO　 /　 사진 단순화</small><h1>색면과 윤곽 · 자동 보호</h1></div>
+<nav><button>전체</button><button>중앙 확대</button></nav></header>
+<div id=tools>
+<label>모양 보정<input type=range min=0 max=100 step=10 value=70 id=amt><output id=val>70%</output></label>
+<label>색상 단순화<input type=range min=0 max=5 step=1 value=0 id=colors><output id=colorVal>유지</output></label><label>선 농도<input type=range min=0 max=100 value=85 id=opacity><output id=pct>85%</output></label>
+<label>선 굵기<input type=range min=20 max=220 value=100 id=weight><output id=widthVal>100%</output></label>
+<label>내부 선<input type=range min=0 max=100 value=30 id=detail><output id=dval>30%</output></label>
+<label style="font-size:14px"><input type=checkbox id=map style="width:auto">보호 영역 보기</label><button id=reset>초기화</button></div>
+<main></main>
+<footer><span id=status>색면을 준비하고 있습니다.</span><div class=actions><button id=solo>결과만 보기</button><select id=kind aria-label="PNG 종류"><option>합성</option><option>색면</option><option>투명 선화</option></select><select id=resolution aria-label="저장 크기"><option>NORMAL_SIZE</option><option selected>LARGE_SIZE</option></select><button id=save disabled>PNG 저장</button></div></footer>
+</div><script>
+const picker=document.querySelector('#file'),stage=document.querySelector('#stage'),note=document.querySelector('#note');
+const template=stage.innerHTML;
+picker.onchange=async()=>{
+ const file=picker.files[0];if(!file)return;
+ const url=URL.createObjectURL(file);
+ picker.disabled=true;stage.hidden=true;stage.innerHTML=template;window.ready=false;
+ note.textContent='사진을 분석하고 있습니다…';
+ try{
+ const img=new Image();img.src=url;await img.decode();
+ if(Math.min(img.naturalWidth,img.naturalHeight)<16)throw Error('사진 크기가 너무 작습니다.');
+ const scale=Math.min(1,896/Math.max(img.naturalWidth,img.naturalHeight));
+ const w=Math.max(4,4*Math.round(img.naturalWidth*scale/4)),h=Math.max(4,4*Math.round(img.naturalHeight*scale/4));
+ const src=document.createElement('canvas');src.width=w;src.height=h;
+ const ctx=src.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,w,h);ctx.drawImage(img,0,0,w,h);
+ let boxes=[];
+ if(window.FaceDetector)try{boxes=(await new FaceDetector().detect(src)).map(({boundingBox:b})=>({x:b.x,y:b.y,w:b.width,h:b.height}))}catch{}
+ const opts=document.querySelector('#resolution').options;
+ opts[0].text=w+' × '+h;opts[1].text=w*4+' × '+h*4;
+ const cw=Math.ceil(w/2),ch=Math.ceil(h/2);
+ await studio(src,w,h,boxes,[[0,0,w,h],[(w-cw)/2,(h-ch)/2,cw,ch]]);
+ stage.hidden=false;note.textContent='기기에서 처리했습니다. 다른 사진을 선택해 다시 비교할 수 있습니다.';
+ }catch(e){note.textContent='사진 처리 실패 · '+e.message}
+ finally{URL.revokeObjectURL(url);picker.value='';picker.disabled=false}
+};
+async function studio(source,FRAME_W,FRAME_H,FACE_BOXES,VIEWS){
+ function boundary(big){
+ const c=reduce(big),ctx=c.getContext('2d'),im=ctx.getImageData(0,0,W,H),d=im.data,copy=d.slice();
+ for(let i=0;i<N;i++){
+ let m=0;
+ for(const j of [i%W?i-1:i,i>=W?i-W:i]){
+ let v=0;
+ for(let k=0;k<3;k++)v+=(copy[i*4+k]-copy[j*4+k])**2;
+ m=Math.max(m,Math.sqrt(v/3))
+ }
+ d[i*4]=d[i*4+1]=d[i*4+2]=255*(1-ramp((m-9)/72))
+ }
+ ctx.putImageData(im,0,0);return c
+ }
+
+const W=FRAME_W,H=FRAME_H,N=W*H,P=W+1,cache=new Map(),metrics=[];
+function canvas(w=W,h=H){return Object.assign(document.createElement('canvas'),{width:w,height:h})}
+function draw(c,img){const a=c.getContext('2d');a.drawImage(img,0,0);return a}
+const original=canvas();
+async function run(){
+ const src=source;
+ 
+ const raw=draw(original,src).getImageData(0,0,W,H).data;
+
+ // Attention from persistent colour edges, independent of absolute photograph coordinates.
+ const focus=new Float32Array(N);
+ const boxes=FACE_BOXES;
+ function meanField(a,r){
+ const b=new Float32Array(N),c=new Float32Array(N);
+ for(let y=0;y<H;y++){
+ let sum=0;const k=y*W;
+ for(let x=-r;x<W;x++){
+ if(x+r<W)sum+=a[k+x+r];if(x>r)sum-=a[k+x-r-1];
+ if(x>=0)b[k+x]=sum/(Math.min(W-1,x+r)-Math.max(0,x-r)+1)}}
+ for(let x=0;x<W;x++){
+ let sum=0;
+ for(let y=-r;y<H;y++){
+ if(y+r<H)sum+=b[(y+r)*W+x];if(y>r)sum-=b[(y-r-1)*W+x];
+ if(y>=0)c[y*W+x]=sum/(Math.min(H-1,y+r)-Math.max(0,y-r)+1)}}
+ return c}
+ const clamp01=x=>Math.min(1,Math.max(0,x));
+ function saliency(){
+ const lum=new Float32Array(N),chroma=new Float32Array(N);
+ for(let i=0;i<N;i++){
+ const j=4*i;lum[i]=.299*raw[j]+.587*raw[j+1]+.114*raw[j+2];chroma[i]=raw[j]-raw[j+2]}
+ const energy=[];
+ for(const r of [1,3,6]){
+ const a=meanField(lum,r),c=meanField(chroma,r),e=new Float32Array(N);
+ for(let y=r;y<H-r;y++)for(let x=r,i=y*W+r;x<W-r;x++,i++){
+ let u=r*W,dx=a[i+r]-a[i-r],dy=a[i+u]-a[i-u],cx=c[i+r]-c[i-r],cy=c[i+u]-c[i-u];
+ e[i]=Math.sqrt(dx*dx+dy*dy+.45*(cx*cx+cy*cy))}
+ energy.push(e)}
+ const [a,b,c]=energy,d=new Float32Array(N);
+ for(let i=0;i<N;i++){
+ const multiscale=Math.min(a[i]*1.6,b[i]*1.2,c[i]+.3*b[i]);
+ d[i]=clamp01((multiscale-4)/32)}
+ const surround=meanField(d,6),broad=meanField(d,18);
+ for(let i=0;i<N;i++){
+ const j=i*4,rg=raw[j]-raw[j+1],gb=raw[j+1]-raw[j+2];
+ const warm=clamp01((rg-3)/15)*clamp01((gb+6)/11)*clamp01((lum[i]-40)/60);
+ focus[i]=Math.min(.64,(.35+.46*warm)*(.33*d[i]+.47*surround[i]+.85*broad[i]))}
+ }
+ saliency();
+ for(const {x,y,w,h} of boxes){
+ for(let v=Math.max(0,y-Math.ceil(h*.1));v<Math.min(H,y+1.1*h);v++)
+ for(let u=Math.max(0,x-Math.ceil(w*.13));u<Math.min(W,x+1.13*w);u++){
+ const i=v*W+u,dx=(u-x)/w-.5,dy=(v-y)/h;
+ const oval=(cx,cy,rx,ry)=>clamp01(2.25*(1-((dx-cx)/rx)**2-((dy-cy)/ry)**2));
+ const face=oval(0,.5,.61,.61);
+ const eyes=oval(0,.425,.57,.19),lips=oval(0,.765,.34,.15);
+ focus[i]=Math.max(focus[i],face*.52,eyes*.965,lips*.94)
+ }}
+ window.protection=focus;window.detected=boxes;
+ // Smooth low-contrast grain, keeping edges in both luminance and chroma.
+ const ids=new Int32Array(N),pal=[0],area=[0],q=new Int32Array(N);
+ const R=new Float32Array(N),G=R.slice(),B=R.slice(),A=R.slice(),C=R.slice(),D=R.slice();
+ for(let i=0;i<N;i++){R[i]=raw[4*i];G[i]=raw[4*i+1];B[i]=raw[4*i+2]}
+ const lookup=Float32Array.from({length:766},(_,i)=>Math.exp(-.5*(i/40)**2));
+ for(const radius of [1,1,2,3,1]){
+ for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
+ const sx=Math.min(x,W-1-x,radius),sy=W*Math.min(y,H-1-y,radius);
+ let r=R[i],g=G[i],b=B[i],s=1;
+ for(let v=-1;v<=1;v++)for(let u=-1;u<=1;u++){
+ if(!u&&!v)continue;
+ const j=i+u*sx+v*sy;
+ const k=lookup[Math.round(Math.abs(R[i]-R[j])+Math.abs(G[i]-G[j])+Math.abs(B[i]-B[j]))];
+ r+=k*R[j];g+=k*G[j];b+=k*B[j];s+=k}
+ A[i]=r/s;C[i]=g/s;D[i]=b/s}
+ R.set(A);G.set(C);B.set(D)}
+ for(let i=0;i<N;i++){
+ const diff=Math.abs(R[i]-raw[4*i])+Math.abs(G[i]-raw[4*i+1])+Math.abs(B[i]-raw[4*i+2]);
+ const f=Math.max(focus[i]*.89,Math.min(.58,Math.max(0,(diff-38)/80)));
+ R[i]+=f*(raw[4*i]-R[i]);G[i]+=f*(raw[4*i+1]-G[i]);B[i]+=f*(raw[4*i+2]-B[i])}
+ // Grow connected colour regions, then merge small fragments by shared edge length and colour.
+ const moves=[1,-1,W,-W];
+ for(let i=0;i<N;i++)if(!ids[i]){
+ const id=pal.length;let r=0,g=0,b=0,count=1;q[0]=i;ids[i]=id;
+ for(let h=0;h<count;h++){
+ const p=q[h];r+=R[p];g+=G[p];b+=B[p];
+ for(const step of moves){
+ const j=p+step;if(j<0||j>=N||ids[j]||Math.abs(j%W-p%W)>1)continue;
+ const dr=R[j]-r/(h+1),dg=G[j]-g/(h+1),db=B[j]-b/(h+1);
+ if(dr*dr+dg*dg+db*db<(18.5-7.4*focus[j])**2){ids[j]=id;q[count++]=j}
+ }}
+ pal.push([r/count,g/count,b/count]);area.push(count)}
+ const count=pal.length,head=new Int32Array(count).fill(-1),next=new Int32Array(N),root=Int32Array.from(area,(_,i)=>i);
+ for(let i=0;i<N;i++){const id=ids[i];next[i]=head[id];head[id]=i}
+ function find(i){while(root[i]!==i)i=root[i]=root[root[i]];return i}
+ const order=Array.from(root).slice(1).sort((a,b)=>area[a]-area[b]);
+ for(const min of [2,7,20,55]){
+ for(const id of order){
+ if(root[id]!==id||area[id]>=min)continue;
+ const border=new Map();let last;
+ for(let p=head[id];p>=0;p=next[p]){
+ last=p;
+ for(const m of moves){
+ const j=p+m;if(j<0||j>=N||Math.abs(j%W-p%W)>1)continue;
+ const b=find(ids[j]);if(b!==id)border.set(b,(border.get(b)||0)+1)}}
+ let best=Infinity,other=0,delta=0;
+ const a=pal[id];
+ for(const [b,l] of border){
+ const c=pal[b],d=Math.sqrt(((a[0]-c[0])**2+(a[1]-c[1])**2+(a[2]-c[2])**2)/3);
+ const cost=(d+10)/l**.43;
+ if(cost<best){best=cost;other=b;delta=d}}
+ if(!other||area[id]>=(focus[head[id]]>.72?1:3)&&delta>Math.max(10,72/Math.sqrt(area[id]))*(1-.54*focus[head[id]]))continue;
+ const c=pal[other];
+ for(let k=0;k<3;k++)c[k]=(c[k]*area[other]+a[k]*area[id])/(area[other]+area[id]);
+ root[id]=other;area[other]+=area[id];next[last]=head[other];head[other]=head[id]
+ }}
+ for(let i=0;i<N;i++)ids[i]=find(ids[i]);
+ // Pool adjacent quiet regions only where the source shows a continuous, low-gradient transition.
+ const seams=new Map(),bigBase=N*.003;
+ for(let y=2;y<H-2;y++)for(let x=2,i=y*W+2;x<W-2;x++,i++){
+ for(const m of [1,W]){
+ const a=ids[i],b=ids[i+m];if(a===b||Math.max(area[a],area[b])<bigBase)continue;
+ const key=Math.min(a,b)*count+Math.max(a,b);
+ let e=seams.get(key);if(!e){e={a,b,n:0,d:0,f:0};seams.set(key,e)}
+ e.n++;e.d+=Math.abs(R[i-m]-R[i+2*m])+Math.abs(G[i-m]-G[i+2*m])+Math.abs(B[i-m]-B[i+2*m]);e.f+=focus[i]
+ }}
+ const merge=Array.from(seams.values()).filter(e=>e.n>=4&&e.d/e.n<18&&e.f/e.n<.09).sort((a,b)=>b.n-a.n);
+ for(const e of merge){
+ let a=find(e.a),b=find(e.b);if(a===b)continue;
+ if(area[a]<area[b])[a,b]=[b,a];
+ if(Math.hypot(...pal[a].map((v,i)=>v-pal[b][i]))>98)continue;
+ for(let k=0;k<3;k++)pal[a][k]=(pal[a][k]*area[a]+pal[b][k]*area[b])/(area[a]+area[b]);
+ root[b]=a;area[a]+=area[b]
+ }
+ for(let i=0;i<N;i++)ids[i]=find(ids[i]);
+ // Fit a restrained lighting plane to large regions to avoid false bands.
+ const flat=new Map();
+ for(let i=0;i<N;i++){
+ const k=ids[i];if(area[k]<bigBase*4)continue;
+ if(!flat.has(k))flat.set(k,new Float64Array(8));
+ const u=flat.get(k),x=i%W,y=(i/W)|0,l=.3*R[i]+.58*G[i]+.12*B[i];
+ u[0]+=x;u[1]+=y;u[2]+=l;u[3]+=x*x;u[4]+=y*y;u[5]+=x*y;u[6]+=x*l;u[7]+=y*l}
+ const slope=new Float32Array(count*3);
+ for(const [k,d] of flat){
+ const [x,y,l,xx,yy,xy,xl,yl]=d.map(v=>v/area[k]);
+ const X=xx-x*x+16,Y=yy-y*y+16,Z=xy-x*y,det=X*Y-Z*Z;
+ const u=.8*((xl-x*l)*Y-(yl-y*l)*Z)/det,v=.8*((yl-y*l)*X-(xl-x*l)*Z)/det;
+ slope[k*3]=u;slope[k*3+1]=v;slope[k*3+2]=-x*u-y*v}
+
+ // Modest chroma lift within each plane, keep neutral highlights.
+ for(let i=1;i<count;i++)if(root[i]===i){
+ const c=pal[i],l=.299*c[0]+.587*c[1]+.114*c[2];
+ for(let j=0;j<3;j++)c[j]=Math.min(255,Math.max(0,(l-125)*1.045+125+(c[j]-l)*1.1))}
+ metrics.push(new Set(ids).size)
+
+
+
+  // One chain per shared interface. Junctions are locked.
+ const graph=new Map(),edges=[];
+ function edge(a,b,x,y){if(x===y)return;const n=edges.push({a,b,x,y})-1;
+ for(const p of [a,b]){if(!graph.has(p))graph.set(p,[]);graph.get(p).push(n)}}
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+ const i=y*W+x,p=y*P+x;
+ if(x)edge(p,p+P,ids[i-1],ids[i]);if(y)edge(p,p+1,ids[i],ids[i-W])}
+ const chains=[];
+ function chain(p,n){
+ const pts=[],start=p;let left,right;
+ while(!edges[n].seen){
+ let e=edges[n];e.seen=true;pts.push([p%P,Math.floor(p/P)]);
+ left=e.a===p?e.x:e.y;right=e.a===p?e.y:e.x;p=e.a===p?e.b:e.a;
+ const q=graph.get(p);if(q.length!==2)break;n=q[0]===n?q[1]:q[0]}
+ pts.push([p%P,Math.floor(p/P)]);chains.push({pts,left,right,closed:p===start&&graph.get(p).length===2})}
+ for(const [p,q] of graph)if(q.length!==2)for(const i of q)if(!edges[i].seen)chain(p,i);
+ edges.forEach((e,i)=>{if(!e.seen)chain(e.a,i)});
+ // Junctions move together along the dominant contour. Short chains inherit the same end points.
+ // One continuous network for fills and strokes. Move every incident side together.
+ const index=new Int32Array((H+1)*P),points=Array.from(graph.keys()),npt=points.length;
+ points.forEach((p,i)=>index[p]=i);
+ const lum=c=>c[0]*.299+c[1]*.587+c[2]*.114;
+ const contrast=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])*.577;
+ const offsets=new Int32Array(npt+1),adj=new Int32Array(edges.length*2),wt=new Float32Array(adj.length);
+ let end=0;
+ points.forEach((p,i)=>{
+ offsets[i]=end;const q=graph.get(p);
+ for(const id of q){const e=edges[id];adj[end]=index[e.a===p?e.b:e.a];
+ wt[end++]=q.length===2?1:Math.min(100,8+contrast(pal[e.x],pal[e.y]))}
+ let sum=0;for(let j=offsets[i];j<end;j++)sum+=wt[j];
+ for(let j=offsets[i];j<end;j++)wt[j]/=sum});
+ offsets[npt]=end;
+ for(const ch of chains)ch.keys=ch.pts.map(([x,y])=>index[y*P+x]);
+ const x0=Float32Array.from(points,p=>p%P),y0=Float32Array.from(points,p=>Math.floor(p/P));
+ function settle(t){
+ let x=x0.slice(),y=y0.slice(),u=x.slice(),v=y.slice();
+ const turns=Math.round(9+65*t*t);
+ for(let k=0;k<turns;k++){
+ for(let i=0;i<npt;i++){
+ const lo=offsets[i],hi=offsets[i+1];
+ if(hi-lo<2){u[i]=x0[i];v[i]=y0[i];continue}
+ let a=0,b=0;
+ for(let j=lo;j<hi;j++){a+=wt[j]*x[adj[j]];b+=wt[j]*y[adj[j]]}
+ const dx=.20*x[i]+.8*a-x0[i],dy=.20*y[i]+.8*b-y0[i];
+ const distance=Math.sqrt(dx*dx+dy*dy),limit=(hi-lo>2?1.05:1.45)+t*2.35;
+ const preserve=focus[points[i]-Math.floor(points[i]/P)]||0;const f=distance<.001?1:Math.min(.995-.017*preserve,limit*(1-.40*preserve)/distance);
+ u[i]=x0[i]+f*dx;v[i]=y0[i]+f*dy}
+ ;[x,u]=[u,x];[y,v]=[v,y]}
+ for(const ch of chains)ch.pts=ch.keys.map(i=>[x[i],y[i]])}
+ function fit({pts,left,right,closed},t){
+ if(pts.length<3)return pts;
+ let s=pts;
+ if(pts.length>85&&Math.min(area[left],area[right])>850){
+ const span=Math.min(32,Math.round(3+t*24)),n=pts.length;
+ s=pts.map(([x,y],i)=>{
+ const r=Math.min(span,i,n-i-1);
+ if(!r)return [x,y];
+ let dx=0,dy=0,w=0;
+ for(let j=-r;j<=r;j++){
+ const [a,b]=pts[i+j],k=(r+1-Math.abs(j));dx+=k*(a-x);dy+=k*(b-y);w+=k}
+ const m=Math.min(1,4*w/(Math.hypot(dx,dy)||1));return [x+dx*m/w,y+dy*m/w]})}
+ const keep=new Set([0,s.length-1]),stack=[[0,s.length-1]];
+ while(stack.length){
+ const [a,b]=stack.pop(),[x,y]=s[a],dx=s[b][0]-x,dy=s[b][1]-y;
+ let max=.065+t*t*.12,m=0;
+ for(let i=a+1;i<b;i++){
+ const px=s[i][0]-x,py=s[i][1]-y,k=Math.min(1,Math.max(0,(px*dx+py*dy)/(dx*dx+dy*dy||1)));
+ const d=Math.hypot(px-k*dx,py-k*dy);
+ if(d>max){max=d;m=i}}
+ if(m){keep.add(m);stack.push([a,m],[m,b])}}
+  const out=s.filter((_,i)=>keep.has(i));
+ const path=closed&&out.length<5?s:out;
+ // Round each retained interior vertex with a local quadratic. Never move junctions.
+ const smooth=closed?[]:[path[0]],len=path.length-Number(closed);
+ for(let i=closed?0:1;i<(closed?len:len-1);i++){
+ const a=path[(i+len-1)%len],b=path[i],c=path[(i+1)%len];
+ const q=.5,r=.5;
+ const x=q*a[0]+r*b[0],y=q*a[1]+r*b[1],u=q*c[0]+r*b[0],v=q*c[1]+r*b[1];
+ const count=Math.min(10,Math.max(2,Math.ceil(Math.hypot(x-u,y-v)/.7)));
+ for(let k=0;k<=count;k++){const f=k/count,z=1-f;
+ smooth.push([x*z*z+2*z*f*b[0]+u*f*f,y*z*z+2*z*f*b[1]+v*f*f])}}
+ smooth.push(closed?smooth[0]:path[len-1]);return smooth
+
+ }
+ function colorGroups(pal,area,level){
+ colorGroups.count=0;if(!level)return pal;
+ const out=pal.slice(),rows=[];
+ const tolerance=[0,3,7,13,22,38][level];
+ pal.forEach((p,i)=>{
+  if(!i||!area[i])return;
+  const y=.299*p[0]+.587*p[1]+.114*p[2];
+  const u=p[0]-(p[1]+p[2])/2,v=.8660254*(p[1]-p[2]);
+  rows.push({i,y,u,v,r:Math.hypot(u,v),w:Math.sqrt(area[i]),c:p.map(x=>x-y)})
+ });
+ // Split the same tree at each level. Bound deviations for every face, including tiny ones.
+ function split(group){
+  if(!group.length)return;
+  let w=0,u=0,v=0,uu=0,vv=0,uv=0;
+  for(const a of group){
+   w+=a.w;u+=a.u*a.w;v+=a.v*a.w;
+   uu+=a.u*a.u*a.w;vv+=a.v*a.v*a.w;uv+=a.u*a.v*a.w
+  }
+  u/=w;v/=w;
+  const r=Math.hypot(u,v);
+  if(group.length>1&&group.some(a=>Math.hypot(a.u-u,a.v-v)>tolerance||
+    (a.r>=12&&(r<a.r*(.91-.06*level)||r>a.r*(1.10+.16*level)||a.u*u+a.v*v<(1-.007*level*level)*r*a.r))||
+    (a.r<6&&r>8))){
+   const angle=.5*Math.atan2(2*(uv/w-u*v),uu/w-u*u-vv/w+v*v);
+   const x=Math.cos(angle),y=Math.sin(angle),left=[],right=[];
+   for(const a of group)((a.u-u)*x+(a.v-v)*y<0?left:right).push(a);
+   if(left.length&&right.length){split(left);split(right);return}
+  }
+  colorGroups.count++;const c=[0,0,0];
+  for(const a of group)for(let j=0;j<3;j++)c[j]+=a.c[j]*a.w/w;
+  for(const a of group){
+   const f=Math.min(2,...c.map(z=>z>0?(255-a.y)/z:z<0?-a.y/z:1));
+   const gain=1;
+   out[a.i]=c.map(z=>a.y+z*Math.min(f,gain))
+  }
+ }
+ split(rows);return out
+}
+function render(t){settle(t);
+ const tones=colorGroups(pal,area,+document.getElementById('colors').value);window.groupCount=colorGroups.count;window.paths=[];
+ const rows=Array.from({length:H*8},()=>[]);let segments=0;
+ for(const ch of chains){
+ const p=fit(ch,t);window.paths.push([p,pal[ch.left],pal[ch.right],area[ch.left],area[ch.right],tones[ch.left],tones[ch.right]]);segments+=p.length-1;
+ for(let i=1;i<p.length;i++){
+ let [x,y]=p[i-1],[u,v]=p[i];
+ let right=ch.right;
+ if(v<y){[x,y,u,v]=[u,v,x,y];right=ch.left}
+ for(let j=Math.ceil(y*8-.5);j<v*8-.5;j++)rows[j].push([x+(u-x)*((j+.5)/8-y)/(v-y),right])}}
+
+ const c=canvas(W*4,H*4),ctx=c.getContext('2d'),im=ctx.createImageData(W*4,H*4),d=im.data;
+ for(let y=0;y<H*4;y++){
+ const sums=new Float32Array(W*12);
+ for(let z=0;z<2;z++){
+ const row=rows[2*y+z].sort((a,b)=>a[0]-b[0]);let id=ids[(y>>2)*W],k=0;
+ for(let x=0;x<8*W;x++){
+ while(k<row.length&&row[k][0]<=(x+.5)/8)id=row[k++][1];
+ const p=tones[id],j=(x>>1)*3;const l=3*id,lit=Math.max(-37,Math.min(37,slope[l]*x/8+slope[l+1]*y/4+slope[l+2]));
+ sums[j]+=p[0]+lit;sums[j+1]+=p[1]+lit;sums[j+2]+=p[2]+lit}}
+ for(let x=0;x<W*4;x++){const i=4*(y*W*4+x);for(let k=0;k<3;k++)d[i+k]=sums[x*3+k]/4;d[i+3]=255}}
+ ctx.putImageData(im,0,0);return c}
+ window.makeShape=render}
+const $=s=>document.querySelector(s),views=VIEWS;
+const files=null;
+let latest=0,current=0,results=[],shown=-1,large,high,styles=[],timer,frame;
+function display(k){
+ current=k;
+ document.querySelectorAll('header button').forEach((b,i)=>b.classList.toggle('on',i===k));
+ if(!large)return;
+ const [x,y,w,h]=views[k];
+ document.querySelectorAll('section canvas').forEach((c,i)=>{
+ const scale=i>=2?4:1,src=i===2?large:i===3?high:results[i];
+ const out=i>=2&&k>0?4:1;c.width=w*out;c.height=h*out;
+ const ctx=c.getContext('2d',{willReadFrequently:true});ctx.imageSmoothingQuality='high';ctx.drawImage(src,x*scale,y*scale,w*scale,h*scale,0,0,w*out,h*out)})}
+function reduce(src){
+ const c=canvas(),ctx=c.getContext('2d',{willReadFrequently:true});ctx.imageSmoothingQuality='high';ctx.drawImage(src,0,0,W,H);return c}
+const clip=x=>Math.max(0,Math.min(1,x)),ramp=x=>clip(x)**2*(3-2*clip(x));
+function prepare(img){
+ const ink=draw(canvas(),img).getImageData(0,0,W,H).data;
+ const lum=c=>.299*c[0]+.587*c[1]+.114*c[2];
+ styles=[];
+ for(let [p,a,b,areaA,areaB,ca,cb] of window.paths){
+ if(lum(a)>lum(b)){[a,b]=[b,a];[ca,cb]=[cb,ca]}
+ const diff=Math.hypot(...a.map((v,i)=>v-b[i]))*.577;
+ if(diff<10)continue;
+ let weight=0,length=0;const samples=[0],arc=[0];
+ for(let j=1;j<p.length;j++){
+ const [x,y]=p[j];
+ const d=Math.hypot(x-p[j-1][0],y-p[j-1][1]);
+ const k=Math.round(y-.5)*W+Math.round(x-.5);
+ let dark=0;
+ for(const i of [k,k+1,k-1,k+W,k-W,k+W+1,k-W+1,k+W-1,k-W-1])dark=Math.max(dark,1-(ink[i*4]??255)/255);
+ weight+=d*dark;length+=d;samples.push(dark);arc.push(length)}
+ if(length<.5)continue;
+ const support=weight/length,contrast=ramp((diff-12)/90);
+ const chroma=Math.hypot((a[0]-a[1])-(b[0]-b[1]),(a[2]-a[1])-(b[2]-b[1]));
+ const structure=Math.max(contrast*.85,ramp((chroma-9)/40)*.77,support*.72);
+ const fine=Math.min(areaA,areaB);
+ const strength=clip(.42*structure+.36*support+.22*contrast);
+ if(strength<.07)continue;
+ const color=ca.map((v,i)=>Math.round((v*.9+cb[i]*.1)*(.78-.46*strength)));
+ const size=clip(Math.sqrt(fine)/13);
+ const width=(.35+2.10*strength**1.3)*(.6+.4*size);
+ const opacity=ramp((strength-.055)/.56)*(.72+.28*ramp(length/6))*(.7+.3*size);
+ const outline=ramp((structure-.29)/.43);
+ samples[0]=samples[1];
+ const pressure=samples.map((_,i)=>{
+ let sum=0,n=0;
+ for(let j=i;j>=0&&arc[i]-arc[j]<4;j--){const w=4-arc[i]+arc[j];sum+=samples[j]*w;n+=w}
+ for(let j=i+1;j<arc.length&&arc[j]-arc[i]<4;j++){const w=4+arc[i]-arc[j];sum+=samples[j]*w;n+=w}
+ return .76+.52*ramp(sum/n)+.24*contrast
+ });
+ styles.push({arc,pressure,pts:p,neighbors:[],rgb:color,width,opacity,outline})
+ }
+ // At shared junctions carry ink along the most collinear continuation.
+ const ends=new Map();
+ for(const s of styles){
+ const p=s.pts;
+ for(const rev of [0,1]){
+ const last=p.length-1,a=p[rev?last:0];let dx=0,dy=0,r=0;
+ for(let k=1;k<=last&&r<2.2;k++){
+ const b=p[rev?last-k:k];dx=b[0]-a[0];dy=b[1]-a[1];r=Math.hypot(dx,dy)}
+ if(!r)continue;
+ const key=a.join(',');
+ if(!ends.has(key))ends.set(key,[]);
+ ends.get(key).push({s,rev,dx:dx/r,dy:dy/r})
+ }}
+ for(const group of ends.values())for(const a of group){
+ let best=.72,mate;
+ for(const b of group){
+ if(a.s===b.s)continue;
+ const align=-(a.dx*b.dx+a.dy*b.dy);
+ if(align>best){mate=b.s;best=align}}
+ if(mate){
+ const m=(best-.72)/.28*.42;a.s.neighbors.push([mate,m])
+ }}
+ for(const s of styles){
+ let total=1,w=s.width,o=s.opacity,str=s.outline,c=s.rgb.slice();
+ for(const [b,m] of s.neighbors){
+ total+=m;w+=b.width*m;o+=b.opacity*m;str+=b.outline*m;
+ for(let i=0;i<3;i++)c[i]+=b.rgb[i]*m}
+ s.lineW=w/total;s.lineO=o/total;s.lineS=str/total;
+ s.pen=c.map(v=>Math.round(v/total))
+ }
+
+ 
+ for(const s of styles){
+ const last=s.arc.at(-1),scale=.56+.44*ramp(last/10);
+ s.pressure=s.pressure.map(v=>v*scale);
+ s.fade=s.arc.map(()=>1)
+ }
+ for(const group of ends.values())for(const a of group){
+ const s=a.s,start=a.rev===0,L=s.arc.at(-1),span=Math.min(5,L*.5);
+ if(s.pts[0].join()===s.pts.at(-1).join()){s.pressure[0]=s.pressure[s.pressure.length-1]=(s.pressure[0]+s.pressure.at(-1))*.5;continue} let target=.32,alignment=.68;
+ for(const b of group){
+ const dot=-a.dx*b.dx-a.dy*b.dy;
+ if(b.s===s||dot<=alignment)continue;
+ alignment=dot;
+ const other=b.s,idx=b.rev?other.arc.length-1:0;
+ target=.5*(1+other.lineW*other.pressure[idx]/(s.lineW*s.pressure[start?0:s.arc.length-1]));
+ }
+ for(let i=0;i<s.arc.length;i++){
+ const d=start?s.arc[i]:L-s.arc[i];if(d>=span)continue;
+ const f=ramp(d/span);
+ s.pressure[i]*=f+(1-f)*Math.min(1.45,target);
+ s.fade[i]=alignment===.68?.44+.56*f:1
+ }}
+ styles.sort((a,b)=>a.width-b.width)
+}
+// Rasterise continuous ink coverage once per pixel. Overlaps use the strongest coverage.
+let inkBuffer;
+function lines(ctx){
+ const amount=+$('#opacity').value/100,width=+$('#weight').value/100,detail=+$('#detail').value/100;
+ if(!amount)return;
+ const w=W*4,h=H*4;
+ if(!inkBuffer)inkBuffer=new Uint32Array(w*h);
+ inkBuffer.fill(0);
+ for(const s of styles){
+ const alpha=amount*s.lineO*(detail+(1-detail)*s.lineS);
+ if(alpha<.012)continue;
+ const rgb=(s.pen[0]<<16)|(s.pen[1]<<8)|s.pen[2];const radius=width*s.lineW*2,range=radius*2.21+.55;
+ for(let j=1;j<s.pts.length;j++){
+ const a=s.pts[j-1],b=s.pts[j],x=4*a[0],y=4*a[1],u=4*b[0],v=4*b[1],dx=u-x,dy=v-y;
+ const norm=1/(dx*dx+dy*dy||1);
+ const x0=Math.max(0,Math.floor(Math.min(x,u)-range)),x1=Math.min(w,Math.ceil(Math.max(x,u)+range));
+ const y0=Math.max(0,Math.floor(Math.min(y,v)-range)),y1=Math.min(h,Math.ceil(Math.max(y,v)+range));
+ for(let row=y0;row<y1;row++)for(let col=x0;col<x1;col++){
+ const px=col+.5-x,py=row+.5-y,t=clip((px*dx+py*dy)*norm),ex=px-t*dx,ey=py-t*dy;
+ const d=ex*ex+ey*ey;if(d>=range*range)continue;
+ const ink=Math.round(255*alpha*(s.fade[j-1]*(1-t)+s.fade[j]*t)*clip((radius*(s.pressure[j-1]*(1-t)+s.pressure[j]*t)+.55-Math.sqrt(d))/1.1)),k=row*w+col;
+ if(ink>(inkBuffer[k]>>>24))inkBuffer[k]=(ink<<24)|rgb;
+ }}}
+ for(let y=0;y<h;y+=256){
+ const count=Math.min(256,h-y),image=ctx.getImageData(0,y,w,count),dest=image.data;
+ for(let j=0;j<count*w;j++){
+ const pixel=inkBuffer[y*w+j];if(!pixel)continue;
+ const i=j*4,a=pixel>>>24;
+ if(!dest[i+3]){dest[i]=(pixel>>>16)&255;dest[i+1]=(pixel>>>8)&255;dest[i+2]=pixel&255;dest[i+3]=a}
+ else for(let c=0;c<3;c++)dest[i+c]=Math.round((dest[i+c]*(255-a)+((pixel>>>(16-8*c))&255)*a)/255)}
+ ctx.putImageData(image,0,y)}}
+function paint(){
+ if(!large)return;
+ if(!high)high=canvas(W*4,H*4);
+ const ctx=high.getContext('2d',{willReadFrequently:true});ctx.resetTransform();ctx.clearRect(0,0,4*W,4*H);ctx.drawImage(large,0,0);lines(ctx);results[3]=reduce(high);
+ $('#pct').value=$('#opacity').value+'%';$('#widthVal').value=$('#weight').value+'%';$('#dval').value=$('#detail').value+'%';display(current)}
+function colorLabel(){
+ const n=+$('#colors').value;
+ $('#colorVal').value=n?n+'단계':'유지'
+}
+$('#colors').oninput=()=>{colorLabel();$('#amt').oninput({target:$('#amt')})};
+async function load(t){colorLabel();
+ const key=++latest;$('#val').value=t+'%';$('#status').textContent='계산 중';$('#save').disabled=true;
+ if(key!==latest)return;
+ if(large){large.width=1;large.height=1}large=makeShape(t/100);const img=boundary(large);prepare(img);
+ results=[$('#map').checked?mapCanvas():original,img,reduce(large)];shown=t;paint();$('#status').textContent='모양 보정 '+t+'%　·　얼굴 '+window.detected.length+'개 감지 · 작은 형태는 색과 밝기 경계로 보호합니다.';$('#save').disabled=false;window.ready=true}
+function save(img,name){
+ img.toBlob(blob=>{if(!blob){document.getElementById('status').textContent='PNG 저장 실패';return}const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='studio-'+name+'.png';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)},'image/png')}
+for(const [i,label] of ['원본 사진','색면 경계','자동 보호 · 색면','자동 보호 · 색면과 선'].entries()){
+ const s=document.createElement('section');s.innerHTML=(i>=2?'<a href="#">PNG 저장</a>':'')+'<h3>'+label+'</h3><canvas></canvas>';
+ if(i>=2)s.firstChild.onclick=e=>{e.preventDefault();if(large&&!$('#save').disabled)save(results[i],shown+'-'+i)};
+ $('main').append(s)}
+document.querySelectorAll('header button').forEach((b,i)=>b.onclick=()=>display(i));
+$('#amt').oninput=e=>{clearTimeout(timer);++latest;const t=+e.target.value;$('#val').value=t+'%';$('#save').disabled=true;timer=setTimeout(()=>load(t),120)};
+for(const k of ['opacity','weight','detail'])$('#'+k).oninput=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(paint)};
+$('#solo').onclick=e=>e.target.textContent=$('main').classList.toggle('solo')?'비교 보기':'결과만 보기';
+$('#reset').onclick=()=>{$('#map').checked=false;toggleMap();clearTimeout(timer);for(const k of ['opacity','weight','detail','amt','colors'])$('#'+k).value=$('#'+k).defaultValue;load(70)};
+function exportLayer(k,big){
+ let src=k===0?high:large;
+ if(k===2){src=canvas(4*W,4*H);lines(src.getContext('2d'))}
+ return big?src:reduce(src)}
+$('#save').onclick=()=>{const k=$('#kind').selectedIndex;save(exportLayer(k,$('#resolution').selectedIndex),['color','fill','ink'][k]+'-'+shown)};
+let attention;
+function mapCanvas(){
+ if(attention)return attention;
+ attention=canvas();const ctx=draw(attention,original),img=ctx.getImageData(0,0,W,H),d=img.data;
+ for(let i=0;i<N;i++){
+ const m=window.protection[i],k=i*4;
+ const l=(.299*d[k]+.587*d[k+1]+.114*d[k+2])*.55;
+ const c=Math.min(1,m*1.4);
+ d[k]=l*(1-c)+c*255;d[k+1]=l*(1-c)+c*(212-100*m);d[k+2]=l*(1-c)+c*41}
+ ctx.putImageData(img,0,0);ctx.lineWidth=2;ctx.strokeStyle='#4fffe0';
+ for(const {x,y,w,h} of window.detected)ctx.strokeRect(x,y,w,h);
+ return attention}
+function toggleMap(){
+ if(!window.ready)return;
+ const on=$('#map').checked;
+ results[0]=on?mapCanvas():original;
+ $('section h3').textContent=on?'청록 · 얼굴　주황 · 보호 강도':'원본 사진';
+ display(current)}
+$('#map').onchange=toggleMap;
+
+await run();await load(70);
+
+
+
+
+
+
+}</script>
