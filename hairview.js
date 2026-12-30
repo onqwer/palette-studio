@@ -101,16 +101,31 @@ const HairView=(()=>{
   const k=((v*o.n|0)*o.n+(u*o.n|0))*3,t=o.tip;
   return (t[k]*(1-o.split)+t[k+2]*o.split)*(1-o.smooth)+t[k+1]*o.smooth
  }
- // Calls each(x,y,height,groove,rim) for the pixels one dab touches.
+ // Same noise as the oil shader.
+ const cell=(x,y)=>{let n=Math.imul(x,1597334677)^Math.imul(y,3812015801);n=Math.imul(n^(n>>>15),2246822519);return (n>>>8)/16777215};
+ function noise(x,y){
+  const i=Math.floor(x),j=Math.floor(y),fx=ease(x-i),fy=ease(y-j),a=cell(i,j),b=cell(i,j+1);
+  return (a+(cell(i+1,j)-a)*fx)*(1-fy)+(b+(cell(i+1,j+1)-b)*fx)*fy
+ }
+ // Calls each(x,y,height,groove,rim,plane) for the pixels one dab touches.
  let high=new Float32Array(0),deep=new Float32Array(0);
  function oilDab(o,w,h,x,y,size,each){
   const x0=Math.max(0,Math.floor(x-size/2)),x1=Math.min(w,Math.ceil(x+size/2)),y0=Math.max(0,Math.floor(y-size/2)),y1=Math.min(h,Math.ceil(y+size/2));
   const cols=x1-x0,rows=y1-y0;if(cols<=0||rows<=0)return;
   if(o.knife){
+   const blade=HairLab.blade(o.press),span=HairLab.reach(blade,o.ux,o.uy,o.tx,o.ty);
    for(let j=y0;j<y1;j++)for(let i=x0;i<x1;i++){
     const px=(i+.5-x)/size,py=(j+.5-y)/size,lateral=-o.uy*px+o.ux*py,along=o.ux*px+o.uy*py;
-    const edge=Math.abs(lateral)/(.26+.19*o.press),blade=Math.abs(along+.15*lateral);
-    if(edge<1&&blade<.10)each(i,j,(1-step(.94,1,edge))*(1-step(.065,.10,blade)),1,step(.77,.96,edge)+.45*step(.025,.075,along))
+    const t=lateral/blade.half;if(Math.abs(t)>=1)continue;
+    const tip=Math.max(0,-.85-t)/.15,heel=Math.max(0,t-.6)/.4;
+    const along2=o.way*.4+3.1,wide=Math.max(blade.wide*(.28+.72*Math.min(1,(t+1)/1.7))*Math.sqrt(Math.max(0,1-tip*tip-heel*heel)),.8/size),far=Math.abs(along)/wide;
+    if(far>=1)continue;
+    // The section shows the clean blade, the sample also the torn edges of its paint.
+    if(!o.torn){each(i,j,1-step(.8,1,far),1,0,1);continue}
+    const across=(-o.ty*px+o.tx*py-span[0])/span[1],ahead=(o.tx*px+o.ty*py-span[2])/span[3],gx=(i+.5)/STROKE+7.3,gy=(j+.5)/STROKE+3.1;
+    const edge=Math.abs(across)-.05+.24*noise(gx*6,gy*6)+.10*noise(gx*17,gy*17);
+    const heap=step(.3,.8,ahead)*(.35+.9*noise(gx*8,gy*8))*Math.min(1,o.way*.6);
+    if(edge<1)each(i,j,(1-step(.94,1,edge))*(1-step(.8,1,far)),1,step(.77,.96,edge)+Math.max(heap,.45*step(.55,.9,ahead)),(1+.3*across)*(.7+.6*noise(gx*2.2,gy*2.2))*(.8+.4*noise(t*34+43.1,along2+4.2)))
    }
    return
   }
@@ -154,7 +169,7 @@ const HairView=(()=>{
   const s=Oil.SPECS[b.oil],m=Oil.medium(oilSet(b).medium),mix=([a,c])=>(1-flow)*a+flow*c;
   const grain=oilSet(b).fiber===false?0:m.tooth/50;
   return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:p.count}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:clamp(mix(s.smooth)+(50-m.bristles)/100),
-   thick:mix(s.thick)*m.thickness/50,load:flow*Math.max(1,m.load/50),knife:p.shape==='knife',
+   thick:mix(s.thick)*m.thickness/50,load:flow*Math.max(1,m.load/50),knife:p.shape==='knife',scrape:!!p.scrape,
    resist:clamp(m.viscosity/100),fluid:1.4-.008*m.viscosity,exchange:settings.oilMix??Oil.MIX}
  }
  function oilAim(o,b,p,motion,x,y,size,press){
@@ -163,9 +178,9 @@ const HairView=(()=>{
   // Without tilt data the engine assumes a pen held at 45 degrees.
   const grow=1+.7*tilt;
   o.ca=Math.cos(q.az);o.sa=Math.sin(q.az);o.tiltY=grow;o.tiltX=grow/(1+1.25*tilt*(1-Math.max(Math.sin(q.alt),.2)));
-  const rot=b.angle||0,aim=rot!==0||HairLab.held(p),lag=f.lag/Math.max(1,q.size);
+  const rot=(b.angle||0)+HairLab.lean(p),aim=rot!==0||HairLab.held(p),lag=f.lag/Math.max(1,q.size);
   const own=aim?HairLab.facing(p,f.ux,f.uy,0,rot):0,off=aim?Math.atan2(f.uy,f.ux)-own:0;
-  Object.assign(o,{ux:aim?Math.cos(own):f.ux,uy:aim?Math.sin(own):f.uy,width:f.width,lag:p.layout==='own'?lag*Math.cos(off):lag,cells:p.shape==='knife'||p.layout==='own'?null:HairLab.cells(p,f.width,lag,off),press:q.press,cos:Math.cos(turn),sin:Math.sin(turn)});
+  Object.assign(o,{tx:f.ux,ty:f.uy,ux:aim?Math.cos(own):f.ux,uy:aim?Math.sin(own):f.uy,width:f.width,lag:p.layout==='own'?lag*Math.cos(off):lag,cells:p.shape==='knife'||p.layout==='own'?null:HairLab.cells(p,f.width,lag,off),press:q.press,cos:Math.cos(turn),sin:Math.sin(turn)});
   return q.size
  }
  function putAlpha(ctx,w,h,alpha){
@@ -183,17 +198,33 @@ const HairView=(()=>{
   putAlpha(ctx,w,h,a)
  }
  function oilStroke(ctx,w,h,b,p,info,flow,weave){
-  const o=oilState(b,p,info,flow,weave),motion={},height=new Float32Array(w*h),alpha=new Float32Array(w*h);
+  const o=Object.assign(oilState(b,p,info,flow,weave),{torn:true}),motion={},height=new Float32Array(w*h),alpha=new Float32Array(w*h);
   const pts=route(w,h),near=HairLab.stride(p);
   const medium=Oil.medium(oilSet(b).medium),use=medium.consumption/100,clear=1-medium.transparency/100;
-  let left=0,count=0;
+  let left=0,count=0,held=0;
+  // The scraping knife has no paint of its own, so its sample starts with a painted patch.
+  const patch=x=>x>w*.2&&x<w*.46;
+  if(o.scrape)for(let k=0;k<w*h;k++)if(patch(k%w))alpha[k]=1;
   let gap0=1;
+  let from=null;o.way=0;
   const dab=(x,y,press)=>{
+   if(from)o.way+=Math.hypot(x-from.x,y-from.y)/STROKE;from={x,y};
    const size=oilAim(o,b,p,motion,x,y,STROKE,press);
    // The brush gives up paint once every ten dabs, as in the PICK shader.
    if(use&&++count%10===0)o.load*=Math.max(0,1-use*Math.min(1,Math.sqrt(o.press))*Oil.SPECS[b.oil].runout);
    gap0=Math.max(near<1?.5:1,size*Oil.spacing(STROKE)*near);
-   oilDab(o,w,h,x,y,size,(i,j,hgt,groove,rim)=>{
+   if(o.scrape){
+    held=patch(x)?Math.min(1,held+.05):held*.99;
+    const e=clamp((press-.1)/.7),depth=e*e*(3-2*e);
+    oilDab(o,w,h,x,y,size,(i,j,hgt)=>{
+     const k=j*w+i,n=o.weave?.n,q=n?((j+.5)*n/500|0)%n*n+((i+.5)*n/500|0)%n:0;
+     const weave=.75-.55*(.5+.5*(n?clamp((o.weave.rgb[3*q]-121/255)*6,-1,1):0));
+     const stain=Math.max((patch(i)?1:0)*(1-depth+depth*weave),weave*held);
+     alpha[k]+=(stain-alpha[k])*hgt*.5
+    });
+    return
+   }
+   oilDab(o,w,h,x,y,size,(i,j,hgt,groove,rim,plane=1)=>{
     const vx=(i+.5-x)/size+.5,vy=(j+.5-y)/size+.5;
     const k=j*w+i,old=height[k];
     let gap=1.5-o.press-hgt;
@@ -216,8 +247,15 @@ const HairView=(()=>{
     let target=sum-o.fluid*cen*Math.max(0,sum-gap);
     const moved=Math.min(old,o.press*dep)*o.exchange;
     const side=rim*(.13+.32*o.resist)*o.press*(o.load+moved);
-    target=Math.max(old-moved*.42,(o.knife?.22+.17*o.resist:.55+.4*groove)*target)+side;
-    height[k]=clamp(old+(target-old)*hgt*dep/(sum+1e-6))
+    let speed=hgt*dep/(sum+1e-6);
+    if(o.knife){
+     const bank=4*(.13+.32*o.resist)*o.press*o.load,body=o.thick*o.load*(.15+1.7*o.resist)*(1+1.5*Math.min(1,rim)),lay=1-Math.exp(-14*body),film=bank*(.25+.2*lay)*plane;
+     const level=film+(bank-film)*Math.min(1,rim),rest=old-Math.max(0,old-level)*clamp(2*o.press);
+     target=Math.max(rest,Math.min(Math.max(rest,(.22+.17*o.resist)*target,lay*film)+side,level));
+     speed=Math.max(speed,hgt*.35*lay);
+     alpha[k]=Math.min(alpha[k],Math.max(fa,lay))
+    }else target=Math.max(old-moved*.42,(.55+.4*groove)*target)+side;
+    height[k]=clamp(old+(target-old)*speed)
    })
   };
   dab(pts[0].x,pts[0].y,pts[0].p);

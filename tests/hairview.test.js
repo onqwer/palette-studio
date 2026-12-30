@@ -46,6 +46,14 @@ test('Untouched brushes keep the head and thickness they shipped with',()=>{
     assert.equal(p.layout,'own');assert.equal(HairLab.fill(p),1);assert.equal(HairLab.gather(p),0);assert.equal(HairLab.stride(p),1);
   }
 });
+test('The laying and the scraping knife are separate brushes',()=>{
+  settings.hair={};
+  const added=[];HairLab.add([{id:'oil-flat',oil:'flat'}],b=>added.push(b));
+  const lay=added.find(b=>b.id==='phys-oil-knife'),scrape=added.find(b=>b.id==='phys-oil-scraper');
+  assert.equal(HairLab.config(lay).scrape,false);assert.equal(HairLab.config(scrape).scrape,true);
+  assert.equal(HairLab.config(scrape).shape,'knife');
+  assert.ok(lay.oil0.medium.load>50&&lay.oil0.medium.viscosity>50);assert.equal(scrape.oil0,undefined);
+});
 test('A held head turns the drag, not the bundles',()=>{
   const p={...base,layout:'line',clump:0,rest:0};
   const across=HairLab.cells(p,.8,0,Math.PI/2),along=HairLab.cells(p,.8,0,0);

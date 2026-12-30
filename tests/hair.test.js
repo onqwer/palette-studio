@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const settings={};
 const lab = new Function('settings',fs.readFileSync(require.resolve('../hair.js'),'utf8')+';return HairLab;')(settings);
-test('7 live presets retain separate ids and independent settings',()=>{
+test('8 live presets retain separate ids and independent settings',()=>{
  const list=['wc-basic','wc-round','wc-flat','oil-flat','oil-round','oil-filbert'].map(id=>({id}));
  const added=[];lab.add(list,b=>added.push(b));
- assert.equal(new Set(added.map(b=>b.id)).size,7);
+ assert.equal(new Set(added.map(b=>b.id)).size,8);
  assert.ok(added.every(b=>lab.config(b).enabled));
  assert.ok(list.every(b=>!lab.config(b).enabled));
  settings.hair={'wc-round':{count:100,enabled:true}};

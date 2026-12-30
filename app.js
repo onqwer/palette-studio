@@ -484,8 +484,8 @@ function dab(st, x, y, p, tiltInfo) {
   const b = st.brush, g = st.frg;
   if (st.oilr) {
     const q = Oil.pose(b.oil, st.size, p, st.ptype === 'pen', tiltInfo && tiltInfo.alt, tiltInfo && tiltInfo.azF, st.vAt || 0, st.dyn), rot = b.angle || 0, r = q.size / 2 + 3 + ProcGen.liveRadius(st.size,b.tipGeometry?.soft||0);
-    st.stepSize = q.size; growBox(st, x, y, r); Oil.add({ b: 0, x, y, size: q.size, press: q.press, alt: q.alt, az: q.az, rot, flip: false });
-    if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, size: q.size, press: q.press, alt: q.alt, az: m.a, face: m.flip ? m.a + q.az : m.a - q.az, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
+    st.stepSize = q.size; growBox(st, x, y, r); Oil.add({ b: 0, x, y, force: st.force, size: q.size, press: q.press, alt: q.alt, az: q.az, rot, flip: false });
+    if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, force: st.force, size: q.size, press: q.press, alt: q.alt, az: m.a, face: m.flip ? m.a + q.az : m.a - q.az, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
     return;
   }
 
@@ -1028,6 +1028,8 @@ function moveStroke(pt, p, tiltInfo, screenPt, t, batch = t) {
     const d = Math.min(1, dt / 300);
 
     if (st.ribr || st.dyn) st.velNow = atelierVelP(st, pt, now) ?? st.velNow ?? 0.05;
+    // The adjusted pressure tops out early, so the scraping knife reads the pen itself.
+    if (st.oilr) st.force = (st.force ?? p) + (p - (st.force ?? p)) * (d / (d + 0.4));
     if (st.raw1) st.sp = atelierPenP(p);
     else st.sp += (atelierPenP(p) - st.sp) * (d / (d + 0.4));
     if (tiltInfo && tiltInfo.alt != null) {
@@ -2790,7 +2792,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.28';
+const APP_VERSION = '0.1.29';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -4113,7 +4115,7 @@ for (const [key,name] of Object.entries({
   $(group).append(label);
   oilInputs.set(key,input);
 }
-$('oilMediumReset').onclick=()=>{ setOil('medium',{...Oil.defaults}); syncLiveOptions(); };
+$('oilMediumReset').onclick=()=>{ setOil('medium',Oil.medium(brushById(settings.tools.live.brushId).oil0?.medium)); syncLiveOptions(); };
 $('bsOil').addEventListener('toggle',()=>{
   const host=$('bsOil');
   clearInterval(host.oilTimer);

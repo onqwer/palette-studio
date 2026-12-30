@@ -8,17 +8,21 @@ const HairLab=(()=>{
  ['oil-round','물리 둥근붓','round',9,58,56,55,58],
  ['oil-flat','물리 평붓','flat',12,67,78,36,37],
  ['oil-filbert','물리 필버트','filbert',10,55,66,54,55],
- ['oil-flat','팔레트 나이프','knife',1,100,0,0,100]];
+ ['oil-flat','덧칠 나이프','knife',1,100,0,0,100],
+ // The same blade without paint of its own: it scrapes wet paint and drags it along.
+ ['oil-flat','긁기 나이프','knife',1,100,0,0,100,'scraper']];
  const fields=[['chaos','불규칙 정도'],['count','붓모 다발 수',3,32],['thick','다발 굵기',3,50],['spring','탄성'],['spread','벌어짐'],['bend','휘어짐'],['clump','뭉침']];
  // Watercolor runs one paint pass per bundle, oil draws them all in one stamp (uCell[64]).
  const limit=(b,k,max)=>k==='count'&&b.oil?64:max;
  // 'own' is the head each brush was designed with; the others replace it.
  const layouts=[['own','브러시 기본'],['round','원형'],['oval','타원형'],['line','일렬'],['split','갈라짐'],['random','불규칙']];
  const native=p=>(p.shape==='split'?.58+p.clump*.012:.68+p.clump*.015)/p.count;
+ // The laying knife comes loaded with plenty of stiff paint, so it hides what is below.
+ const loaded={medium:{load:80,viscosity:80,thickness:70}};
  function add(list,register){
-  for(const [id,name,shape,count,spring,spread,bend,clump] of presets){
+  for(const [id,name,shape,count,spring,spread,bend,clump,own] of presets){
    const b=list.find(x=>x.id===id);if(!b)continue;
-   register({...b,...b._orig,id:'phys-'+id.split('-')[0]+'-'+shape,name,physics:{enabled:true,shape,count,spring,spread,bend,clump}})
+   register({...b,...b._orig,id:'phys-'+id.split('-')[0]+'-'+(own||shape),name,...(shape==='knife'&&!own?{oil0:{...b.oil0,...loaded}}:{}),physics:{enabled:true,shape,count,spring,spread,bend,clump,scrape:own==='scraper'}})
   }
  }
  function config(b){
@@ -47,19 +51,26 @@ const HairLab=(()=>{
   const p=config(b),knife=p.shape==='knife',box=$('hairFields');
   const save=k=>{(settings.hair??={})[b.id]={...settings.hair[b.id],[k]:p[k]};saveSettings()};
   $('hairOn').checked=p.enabled;$('hairOn').onchange=e=>{p.enabled=e.target.checked;save('enabled');buildBrushList()};
-  $('hairToggle').hidden=knife;host.querySelector('summary').textContent=knife?'나이프 · 안료 혼합':'붓모 물리 · 안료 혼합';
+  $('hairToggle').hidden=knife;host.querySelector('summary').textContent=knife?(p.scrape?'긁기 나이프':'덧칠 나이프')+' · 안료 혼합':'붓모 물리 · 안료 혼합';
   $('pigmentOn').checked=settings.spectral!==false;
   $('pigmentOn').onchange=e=>{settings.spectral=e.target.checked;saveSettings()};
   box.replaceChildren();
+  if(p.scrape){
+   const note=document.createElement('p');note.className='hint';
+   note.textContent='새 물감 없이 젖은 밑색을 긁어 끌고 갑니다. 세게 누를수록 깊게 긁힙니다. 마른 물감은 그대로 남습니다.';
+   box.append(note)
+  }
   if(p.enabled&&!knife){
    const row=document.createElement('label'),pick=document.createElement('select');
    row.append('다발 배치 ',pick);pick.id='hair-layout';
    for(const [k,label] of layouts)pick.add(new Option(label,k));
    pick.value=p.layout;pick.onchange=()=>{p.layout=pick.value;save('layout');show(b)};
-   box.append(row);
+   box.append(row)
+  }
+  if(p.enabled){
    if(long(p)){
     const line=document.createElement('label'),aim=document.createElement('select');
-    line.append('붓끝 방향 ',aim);aim.id='hair-aim';
+    line.append(knife?'날 방향 ':'붓끝 방향 ',aim);aim.id='hair-aim';
     aim.add(new Option('고정','fixed'));aim.add(new Option('자동 회전','auto'));
     aim.value=p.aim;aim.onchange=()=>{p.aim=aim.value;save('aim')};
     box.append(line)
@@ -175,8 +186,21 @@ const HairLab=(()=>{
  const facing=(p,ux,uy,face,rot)=>held(p)?face+rot:Math.atan2(uy,ux)+rot;
  // Long heads keep their angle on the canvas, as a hand holds them: strokes across are wide,
  // strokes along are thin. Set to 'auto' they turn with the stroke, as all other heads do.
- const long=p=>p.shape!=='knife'&&(p.layout==='own'?p.shape==='flat':['line','oval','split'].includes(p.layout));
+ const long=p=>p.shape==='knife'||(p.layout==='own'?p.shape==='flat':['line','oval','split'].includes(p.layout));
  const held=p=>long(p)&&p.aim!=='auto';
+ // The palette knife is a long blunt triangle. Held in the hand it lies diagonally, its tip
+ // up and to the left. half = half length, wide = half width near the handle, in brush sizes.
+ const lean=p=>p.shape==='knife'&&held(p)?-Math.PI/4:0;
+ const blade=press=>{const half=.26+.19*press;return {half,wide:half*.38}};
+ // How far the blade reaches across and along the stroke: middle and half length of each.
+ function reach({half,wide},ux,uy,tx,ty,flip=1){
+  const out=[];
+  for(const [x,y] of [[-ty,tx],[tx,ty]]){
+   const s=(-uy*x+ux*y)*flip,f=ux*x+uy*y,at=[[-1,.28],[.7,1],[1,.35]].flatMap(([t,w])=>[t*half*s+w*wide*f,t*half*s-w*wide*f]);
+   const lo=Math.min(...at),hi=Math.max(...at);out.push((lo+hi)/2,Math.max(.01,(hi-lo)/2))
+  }
+  return out
+ }
  // Oil: angle of the tip picture. It stays with the pen unless the head is held or turns as a whole.
  const tipAngle=(p,ux,uy,face,az)=>held(p)?face:long(p)?Math.atan2(uy,ux):az;
  const turned=(p,s)=>held(p)?p.turn-s.angle:p.turn;
@@ -221,5 +245,5 @@ const HairLab=(()=>{
  // The open settings preview redraws when a bristle option changes.
  let watcher=null;
  const changed=()=>watcher?.();
- return {add,config,show,advance,path,cells,stride,fill,gather,held,facing,tipAngle,arrange,layouts,changed,watch:f=>{watcher=f}}
+ return {add,config,show,advance,path,cells,stride,fill,gather,held,lean,blade,reach,facing,tipAngle,arrange,layouts,changed,watch:f=>{watcher=f}}
 })();
