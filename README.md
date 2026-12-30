@@ -1,4 +1,4 @@
-# Palette Studio 0.1.8 · Classic 기본 내장
+# Palette Studio · Classic 기본 내장
 
 처음 열면 Classic 브러시 186개를 자동으로 준비합니다. 첫 실행에는 약 133MB의 데이터와 인터넷 연결이 필요합니다. 준비가 끝날 때까지 탭을 열어 두세요. 기존에 설치한 동일한 Classic 팩은 그대로 사용합니다.
 

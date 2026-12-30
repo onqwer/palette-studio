@@ -10,7 +10,7 @@ test('7 live presets retain separate ids and independent settings',()=>{
  assert.ok(added.every(b=>lab.config(b).enabled));
  assert.ok(list.every(b=>!lab.config(b).enabled));
  settings.hair={'wc-round':{count:100,enabled:true}};
- assert.equal(lab.config(list[1]).count,16);
+ assert.equal(lab.config(list[1]).count,32);
  assert.equal(lab.config(added[0]).count,9);
 });
 test('turn follows short arc and damps with distance',()=>{

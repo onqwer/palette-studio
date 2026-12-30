@@ -66,7 +66,7 @@ vec3 mixRGB(vec3 a, vec3 b, float k) {
 vec4 q8(vec3 c, float a) { return vec4(roundEven(clamp(c, 0.0, 1.0) * 255.0), min(255.0, roundEven(a * 259.75762939453125))) / 255.0; }
 `;
   const STAMP = HEAD + (typeof SpectralGL==='string'?SpectralGL:'vec3 spectral_mix(vec3 a,vec3 b,float t){return mix(a,b,t);}') + `
-uniform vec4 uHair; uniform float uTravel; uniform vec3 uCell[16]; uniform vec3 uOwn;
+uniform vec4 uHair; uniform float uTravel; uniform vec3 uCell[64]; uniform vec3 uOwn;
 uniform vec4 uBend;
 uniform int uSpectral;
 uniform sampler2D uFg, uHt, uPick, uLoad, uBase, uTip, uFib;

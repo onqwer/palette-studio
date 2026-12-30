@@ -9,7 +9,9 @@ const HairLab=(()=>{
  ['oil-flat','물리 평붓','flat',12,67,78,36,37],
  ['oil-filbert','물리 필버트','filbert',10,55,66,54,55],
  ['oil-flat','팔레트 나이프','knife',1,100,0,0,100]];
- const fields=[['count','붓모 다발 수',3,16],['thick','다발 굵기',3,50],['spring','탄성'],['spread','벌어짐'],['bend','휘어짐'],['clump','뭉침']];
+ const fields=[['chaos','불규칙 정도'],['count','붓모 다발 수',3,32],['thick','다발 굵기',3,50],['spring','탄성'],['spread','벌어짐'],['bend','휘어짐'],['clump','뭉침']];
+ // Watercolor runs one paint pass per bundle, oil draws them all in one stamp (uCell[64]).
+ const limit=(b,k,max)=>k==='count'&&b.oil?64:max;
  // 'own' is the head each brush was designed with; the others replace it.
  const layouts=[['own','브러시 기본'],['round','원형'],['oval','타원형'],['line','일렬'],['split','갈라짐'],['random','불규칙']];
  const native=p=>(p.shape==='split'?.58+p.clump*.012:.68+p.clump*.015)/p.count;
@@ -20,7 +22,7 @@ const HairLab=(()=>{
   }
  }
  function config(b){
-  const base={enabled:false,shape:b.wc||b.oil,count:9,spring:55,spread:60,bend:50,clump:45,...b.physics},saved=settings.hair?.[b.id];
+  const base={enabled:false,shape:b.wc||b.oil,count:9,spring:55,spread:60,bend:50,clump:45,chaos:50,...b.physics},saved=settings.hair?.[b.id];
   const p={...base,...saved};
   if(!layouts.some(([k])=>k===p.layout))p.layout='own';
   // Up to 0.1.23 clump and count also set the thickness. Keep that look once.
@@ -30,7 +32,7 @@ const HairLab=(()=>{
   // Until the slider is touched, each arrangement starts from a thickness that suits it.
   if(p.thick!=null)p.thick=Math.max(3,Math.min(50,Number(p.thick)||p.usual));
   p.thick??=p.layout==='own'?p.usual:['line','split'].includes(p.layout)?140/base.count:84/Math.sqrt(base.count);
-  for(const [k,,min=0,max=100] of fields)if(k!=='thick')p[k]=Math.round(Math.max(min,Math.min(max,Number(p[k])||0)));
+  for(const [k,,min=0,max=100] of fields)if(k!=='thick')p[k]=Math.round(Math.max(min,Math.min(limit(b,k,max),Number(p[k])||0)));
   return p
  }
  function show(b){
@@ -51,8 +53,9 @@ const HairLab=(()=>{
    box.append(row)
   }
   if(p.enabled&&!knife)for(const [k,label,min=0,max=100] of fields){
+   if(k==='chaos'&&p.layout!=='random')continue;
    const row=document.createElement('label');row.className='paint-range';
-   row.innerHTML=label+' <span></span><input type="range" id="hair-'+k+'" min="'+min+'" max="'+max+'">';
+   row.innerHTML=label+' <span></span><input type="range" id="hair-'+k+'" min="'+min+'" max="'+limit(b,k,max)+'">';
    const input=row.lastChild;input.value=p[k];const update=()=>row.querySelector('span').textContent=input.value+(k==='count'?'':'%');
    input.oninput=()=>{p[k]=+input.value;update();save(k)};update();box.append(row)
   }
@@ -73,8 +76,8 @@ const HairLab=(()=>{
  }
  // Unit positions of the bundles: u runs forward, v sideways, k scales thickness.
  const spots=new Map();
- function arrange(layout,n){
-  const key=layout+n;
+ function arrange(layout,n,chaos=50){
+  const key=layout+n+(layout==='random'?':'+chaos:'');
   if(spots.has(key))return spots.get(key);
   let list;
   if(layout==='round'||layout==='oval'){
@@ -101,6 +104,22 @@ const HairLab=(()=>{
    return {u:0,v:f,k:split?(1+.32*stagger)*(.65+.35*Math.sqrt(1-f*f)):1,
     jitter:stagger*(split?.64:.27)/n,gap:split?Math.sign(f)*.10:0,split}
   });
+  if(layout==='random'&&chaos!==50){
+   // 0 is the even round head, 50 the plain random one, 100 scatters further from there.
+   const even=arrange('round',n).slice(),t=Math.abs(chaos-50)/50;
+   let s=40009+n;const next=()=>(s=s*48271%2147483647)/2147483647;
+   list=list.map(q=>{
+    const a=next()*2*Math.PI,far=.35+.4*next(),k=.25+1.5*next();
+    let u=q.u+far*Math.cos(a),v=q.v+far*Math.sin(a);
+    const out=Math.max(1,Math.hypot(u,v));u/=out;v/=out;
+    let goal={u,v,k};
+    if(chaos<50){
+     even.sort((b,c)=>Math.hypot(b.u-q.u,b.v-q.v)-Math.hypot(c.u-q.u,c.v-q.v));
+     goal=even.shift()
+    }
+    return {u:q.u+(goal.u-q.u)*t,v:q.v+(goal.v-q.v)*t,k:q.k+(goal.k-q.k)*t}
+   })
+  }
   // Clump draws each bundle towards the middle of its two nearest neighbours.
   const free=new Set(list);
   for(const a of list){
@@ -116,7 +135,7 @@ const HairLab=(()=>{
  const gather=p=>Math.max(0,p.clump-p.rest)/Math.max(1,100-p.rest)*.8;
  // One bundle in units of the brush size: back = behind the handle, d = diameter.
  function place(p,index,width,lag){
-  const s=arrange(p.layout,p.count)[index],pull=gather(p);
+  const s=arrange(p.layout,p.count,p.chaos)[index],pull=gather(p);
   return {back:lag*(1+Math.sin(index*17+1)*.42)-width*.5*(s.u+(s.gu-s.u)*pull),
    side:width*.5*(s.v+(s.gv-s.v)*pull+(s.jitter||0)*(1-p.rest/100)+(s.gap||0)),
    d:p.thick/100*s.k}

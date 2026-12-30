@@ -24,7 +24,7 @@ test('Layouts place bundles differently and stay fixed between strokes',()=>{
   const oval=extent(at('oval'),'x')/extent(at('oval'),'y');
   assert.ok(oval>.3 && oval<.6);
   assert.deepEqual(at('random'),at('random'));
-  for (const [layout] of HairLab.layouts.slice(1)) for (const count of [3,9,16]) for (const thick of [3,50])
+  for (const [layout] of HairLab.layouts.slice(1)) for (const count of [3,9,16,32,64]) for (const thick of [3,50])
     for (const c of HairLab.cells({...base,layout,count,thick,spread:100},.98,.1))
       assert.ok(Math.max(Math.abs(c.x),Math.abs(c.y))+c.r<=.5001 && c.r>0);
 });
@@ -50,4 +50,26 @@ test('A held head turns the drag, not the bundles',()=>{
   const p={...base,layout:'line',clump:0,rest:0};
   const across=HairLab.cells(p,.8,0,Math.PI/2),along=HairLab.cells(p,.8,0,0);
   across.forEach((c,i)=>{assert.ok(Math.abs(c.x-along[i].x)<1e-9);assert.ok(Math.abs(c.y-along[i].y)<1e-9)});
+});
+test('Irregularity runs from an even head to a scattered one',()=>{
+  const at=chaos=>HairLab.arrange('random',9,chaos),even=HairLab.arrange('round',9);
+  const spread=list=>Math.max(...list.map(q=>q.k))-Math.min(...list.map(q=>q.k));
+  const sorted=list=>list.map(q=>[q.u,q.v].map(x=>x.toFixed(6)).join()).sort();
+  assert.deepEqual(sorted(at(0)),sorted(even));
+  assert.ok(spread(at(0))<1e-9);
+  assert.ok(spread(at(25))<spread(at(50)) && spread(at(50))<spread(at(100)));
+  assert.equal(at(50),HairLab.arrange('random',9));
+  assert.equal(at(80),at(80));
+  for (const n of [3,9,16,32,64]) for (const c of [0,30,70,100]) for (const q of HairLab.arrange('random',n,c))
+    assert.ok(Number.isFinite(q.u+q.v+q.k+q.gu+q.gv) && q.k>0 && Math.hypot(q.u,q.v)<=1.0001);
+  settings.hair={x:{layout:'random',chaos:250}};
+  assert.equal(HairLab.config({id:'x'}).chaos,100);
+});
+test('Bundle count stops at what each engine can draw',()=>{
+  settings.hair={w:{count:999},o:{count:999}};
+  const oil=HairLab.config({id:'o',oil:'round'}).count;
+  assert.equal(HairLab.config({id:'w',wc:'round'}).count,32);
+  assert.equal(oil,64);
+  assert.ok(src('oil.js').includes('uCell['+oil+']'));
+  settings.hair={};
 });
