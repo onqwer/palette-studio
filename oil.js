@@ -382,10 +382,11 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       if(hair){
         gl.uniform1f(a.uTravel,Math.min(1,len/Math.max(1,d.size*.08)));
         const f=HairLab.advance(b.motion,hair,d.x,d.y,d.size,d.press);
-        const lag=f.lag/Math.max(1,d.size), held=!knife&&HairLab.held(hair);
-        const own=held?d.az+(d.flip?-1:1)*(d.rot||0):0;
-        gl.uniform4f(a.uBend,held?Math.cos(own):f.ux,held?Math.sin(own):f.uy,f.width,lag);
-        if(!knife&&hair.layout!=='own')gl.uniform3fv(a.uCell,HairLab.cells(hair,f.width,lag,held?Math.atan2(f.uy,f.ux)-own:0).flatMap(c=>[c.x,c.y,c.r]))
+        const lag=f.lag/Math.max(1,d.size), rot=(d.flip?-1:1)*(d.rot||0), aim=rot!==0||(!knife&&HairLab.held(hair));
+        const own=aim?HairLab.facing(hair,f.ux,f.uy,d.az,rot):0, turn=aim?Math.atan2(f.uy,f.ux)-own:0;
+        // In the brush's own head the drag runs along the head, so only that share counts.
+        gl.uniform4f(a.uBend,aim?Math.cos(own):f.ux,aim?Math.sin(own):f.uy,f.width,hair.layout==='own'?lag*Math.cos(turn):lag);
+        if(!knife&&hair.layout!=='own')gl.uniform3fv(a.uCell,HairLab.cells(hair,f.width,lag,turn).flatMap(c=>[c.x,c.y,c.r]))
       }
       const X = Math.round(d.x - 0.5) + 0.5, Y = Math.round(d.y - 0.5) + 0.5;
       const ox = Math.floor(X - d.size / 2), oy = Math.floor(Y - d.size / 2), x0 = Math.max(0, ox), y0 = Math.max(0, oy), x1 = Math.min(W, ox + S, Math.ceil(X + d.size / 2)), y1 = Math.min(H, oy + S, Math.ceil(Y + d.size / 2)), w = x1 - x0, h = y1 - y0;

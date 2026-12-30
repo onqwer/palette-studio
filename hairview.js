@@ -159,8 +159,9 @@ const HairView=(()=>{
   // Without tilt data the engine assumes a pen held at 45 degrees.
   const grow=1+.7*tilt;
   o.ca=Math.cos(q.az);o.sa=Math.sin(q.az);o.tiltY=grow;o.tiltX=grow/(1+1.25*tilt*(1-Math.max(Math.sin(q.alt),.2)));
-  const held=HairLab.held(p),own=q.az+(b.angle||0),lag=f.lag/Math.max(1,q.size);
-  Object.assign(o,{ux:held?Math.cos(own):f.ux,uy:held?Math.sin(own):f.uy,width:f.width,lag,cells:p.shape==='knife'||p.layout==='own'?null:HairLab.cells(p,f.width,lag,held?Math.atan2(f.uy,f.ux)-own:0),press:q.press,cos:Math.cos(turn),sin:Math.sin(turn)});
+  const rot=b.angle||0,aim=rot!==0||(p.shape!=='knife'&&HairLab.held(p)),lag=f.lag/Math.max(1,q.size);
+  const own=aim?HairLab.facing(p,f.ux,f.uy,q.az,rot):0,off=aim?Math.atan2(f.uy,f.ux)-own:0;
+  Object.assign(o,{ux:aim?Math.cos(own):f.ux,uy:aim?Math.sin(own):f.uy,width:f.width,lag:p.layout==='own'?lag*Math.cos(off):lag,cells:p.shape==='knife'||p.layout==='own'?null:HairLab.cells(p,f.width,lag,off),press:q.press,cos:Math.cos(turn),sin:Math.sin(turn)});
   return q.size
  }
  function putAlpha(ctx,w,h,alpha){

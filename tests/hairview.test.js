@@ -73,3 +73,22 @@ test('Bundle count stops at what each engine can draw',()=>{
   assert.ok(src('oil.js').includes('uCell['+oil+']'));
   settings.hair={};
 });
+test('Damaged saved values fall back to the brush default',()=>{
+  settings.hair={d:{chaos:'abc',count:null,spring:NaN,clump:0}};
+  const p=HairLab.config({id:'d',wc:'round',physics:{count:12,spring:70}});
+  assert.deepEqual([p.chaos,p.count,p.spring,p.clump],[50,12,70,0]);
+  settings.hair={};
+});
+test('Turning the brush turns every head by that angle',()=>{
+  settings.hair={};
+  for (const shape of ['round','flat','split']) for (const [layout] of HairLab.layouts) {
+    const p={...HairLab.config({id:'t'}),shape,layout,bend:0}, turn=.7;
+    const a=HairView.section(p,100), b=HairView.section({...p,turn},100);
+    a.forEach((q,i)=>{
+      assert.ok(Math.abs(b[i].x-(q.x*Math.cos(turn)-q.y*Math.sin(turn)))<1e-6,shape+layout);
+      assert.ok(Math.abs(b[i].y-(q.x*Math.sin(turn)+q.y*Math.cos(turn)))<1e-6,shape+layout);
+      assert.equal(b[i].r,q.r);
+    });
+  }
+  assert.equal(HairLab.config({id:'t',angle:.5}).turn,.5);
+});

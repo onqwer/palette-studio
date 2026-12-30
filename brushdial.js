@@ -34,7 +34,7 @@ const BrushDial = (() => {
     if (b !== _brush) { if (_brush && _rot && untouched(_brush)) _brush.angle = _base; _brush = b; _base = b ? b.angle || 0 : 0; _rot = 0; }
     else if (b && !untouched(b)) { _base = b.angle || 0; _rot = 0; }
   }
-  function _turn(d) { _rot = clamp180(d); _brush.angle = angleOf(); _updateDialUI(_rot, _rot); if (typeof requestRender === 'function') requestRender(); }
+  function _turn(d) { _rot = clamp180(d); _brush.angle = angleOf(); _updateDialUI(_rot, _rot); HairLab.changed(); if (typeof requestRender === 'function') requestRender(); }
 
   function _updateDialUI(vDeg, dispDeg) {
     const needle = $('dialNeedle');
@@ -45,8 +45,10 @@ const BrushDial = (() => {
   }
 
   function _isDisabled() {
-    return (typeof tool !== 'undefined' && tool === 'live') ||
-           Boolean(_brush && _brush.wc);
+    if (!_brush) return typeof tool !== 'undefined' && tool === 'live';
+    // Bristle heads can turn; a plain live tip only turns through its own setting.
+    if (_brush.wc || _brush.oil) return !HairLab.config(_brush).enabled;
+    return typeof tool !== 'undefined' && tool === 'live';
   }
 
   function _applyDisabled(disabled) {
@@ -196,20 +198,24 @@ const BrushDial = (() => {
   const HEAD = 384, _heads = new Map();
   function liveHead(b) {
     const stamp = BrushShelf.live(b).tip || null;
-    const key = JSON.stringify([settings.hair?.[b.id], b.wcs, b.angle, b.tipName, b.tipFit, b.tipGeometry]);
+    const key = JSON.stringify([settings.hair?.[b.id], b.wcs, b.tipName, b.tipFit, b.tipGeometry]);
     let h = _heads.get(b.id);
     if (!h) _heads.set(b.id, h = { img: null, key: '', stamp: null });
-    if (h.key === key && h.stamp === stamp) return h.img;
-    h.key = key; h.stamp = stamp;
+    if (h.key === key && h.stamp === stamp) {
+      // While the dial turns, reuse the picture and redraw it once the angle rests.
+      if (h.angle !== b.angle && h.want !== b.angle) { h.want = b.angle; clearTimeout(h.timer); h.timer = setTimeout(() => { h.key = ''; requestRender(); }, 150); }
+      return h;
+    }
+    h.key = key; h.stamp = stamp; clearTimeout(h.timer);
     (h.view ||= HairView.prepare(b)).then(view => {
       if (h.key !== key || h.stamp !== stamp) return;
       const c = canvasOf(HEAD, HEAD), x = c.getContext('2d', { willReadFrequently: true });
       view.paint(x, HEAD, HEAD, 'section', stamp);
       const d = x.getImageData(0, 0, HEAD, HEAD);
       for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 40 ? 255 : 0;
-      x.putImageData(d, 0, 0); h.img = c; requestRender();
+      x.putImageData(d, 0, 0); h.img = c; h.angle = h.want = b.angle; requestRender();
     }).catch(() => { h.view = null; });
-    return h.img;
+    return h;
   }
   const _ids = new WeakMap(); let _next = 0;
   const idOf = img => { if (!_ids.has(img)) _ids.set(img, ++_next); return _ids.get(img); };
@@ -301,10 +307,10 @@ const BrushDial = (() => {
     const b = curB || _brush, c = box(); if (!b || !c) return;
     const st = typeof stroke !== 'undefined' && stroke && stroke.brush === b ? stroke.tipNow : null;
 
-    const live = b.wc || b.oil;
-    const img = mode() !== 1 || ['vector', 'vecEraser'].includes(tool) || b.rib ? null : live ? liveHead(b) : tipImage(b);
+    const live = b.wc || b.oil; let head;
+    const img = mode() !== 1 || ['vector', 'vecEraser'].includes(tool) || b.rib ? null : live ? (head = liveHead(b)).img : tipImage(b);
     const full = (st ? st.size : T().size) * scale * DPR / (img && live ? HairView.SCALE[b.wc ? 'wc' : 'oil'] : 1);
-    paint(c, img && { b, img, size: Math.max(1, full), aspect: live ? 1 : st ? st.squash : b.aspect || 1, angle: live ? Math.atan2(viewM.b, viewM.a) : st ? st.angle : asgOf(b) * (b.angle || 0) });
+    paint(c, img && { b, img, size: Math.max(1, full), aspect: live ? 1 : st ? st.squash : b.aspect || 1, angle: live ? Math.atan2(viewM.b, viewM.a) + (b.angle || 0) - (head.angle || 0) : st ? st.angle : asgOf(b) * (b.angle || 0) });
     const z = img ? Math.max(1, full / TOP) : 1, x = _ptr.center ? VL + VW / 2 : _ptr.x, y = _ptr.center ? VT + VH / 2 : _ptr.y, w = c.width * z;
     Object.assign(c.style, { display: 'block', width: w / DPR + 'px', height: w / DPR + 'px', transform: `translate(${Math.round(x * DPR - w / 2) / DPR}px, ${Math.round(y * DPR - w / 2) / DPR}px)` });
   }

@@ -27,12 +27,17 @@ const HairLab=(()=>{
   if(!layouts.some(([k])=>k===p.layout))p.layout='own';
   // Up to 0.1.23 clump and count also set the thickness. Keep that look once.
   // Those saves hold every field, so they are recognised by the shape.
+  p.turn=b.angle||0;
   p.usual=100*native(base);p.rest=base.clump;p.lanes=base.count;
   if(saved?.shape&&saved.thick==null){p.thick=Math.max(3,Math.min(50,100*native(p)));p.clump=base.clump}
   // Until the slider is touched, each arrangement starts from a thickness that suits it.
   if(p.thick!=null)p.thick=Math.max(3,Math.min(50,Number(p.thick)||p.usual));
   p.thick??=p.layout==='own'?p.usual:['line','split'].includes(p.layout)?140/base.count:84/Math.sqrt(base.count);
-  for(const [k,,min=0,max=100] of fields)if(k!=='thick')p[k]=Math.round(Math.max(min,Math.min(limit(b,k,max),Number(p[k])||0)));
+  for(const [k,,min=0,max=100] of fields)if(k!=='thick'){
+   // A damaged save falls back to the brush's own value.
+   const v=p[k]==null||p[k]===''?NaN:Number(p[k]);
+   p[k]=Math.round(Math.max(min,Math.min(limit(b,k,max),Number.isFinite(v)?v:base[k])))
+  }
   return p
  }
  function show(b){
@@ -134,11 +139,12 @@ const HairLab=(()=>{
  // Clump at its default leaves the bundles where they are; above it they gather.
  const gather=p=>Math.max(0,p.clump-p.rest)/Math.max(1,100-p.rest)*.8;
  // One bundle in units of the brush size: back = behind the handle, d = diameter.
- function place(p,index,width,lag){
+ // turn rotates the head against the stroke; the drag still points backwards.
+ function place(p,index,width,lag,turn=0){
   const s=arrange(p.layout,p.count,p.chaos)[index],pull=gather(p);
-  return {back:lag*(1+Math.sin(index*17+1)*.42)-width*.5*(s.u+(s.gu-s.u)*pull),
-   side:width*.5*(s.v+(s.gv-s.v)*pull+(s.jitter||0)*(1-p.rest/100)+(s.gap||0)),
-   d:p.thick/100*s.k}
+  const u=width*.5*(s.u+(s.gu-s.u)*pull),v=width*.5*(s.v+(s.gv-s.v)*pull+(s.jitter||0)*(1-p.rest/100)+(s.gap||0));
+  const c=Math.cos(turn),n=Math.sin(turn);
+  return {back:lag*(1+Math.sin(index*17+1)*.42)-(u*c-v*n),side:u*n+v*c,d:p.thick/100*s.k}
  }
  // Oil draws the whole head in one square, so the bundles are fitted inside it.
  // turn = travel direction seen from the head, when the head keeps its own angle.
@@ -157,6 +163,8 @@ const HairLab=(()=>{
  // otherwise each one leaves a dotted line.
  const fill=p=>p.thick===p.usual&&p.count===p.lanes?1:p.thick*p.count/(p.usual*p.lanes);
  const stride=p=>!p.enabled||p.shape==='knife'?1:Math.min(1,Math.max(.35,p.layout==='own'?p.thick/p.usual:p.thick/30));
+ // Oil: direction the head faces. Held heads keep the pen's angle, others follow the stroke.
+ const facing=(p,ux,uy,az,rot)=>held(p)&&p.shape!=='knife'?az+rot:Math.atan2(uy,ux)+rot;
  // A flat, oval or split oil head is held at the pen's angle, so strokes along it are thin.
  const held=p=>['line','oval','split'].includes(p.layout);
  function path(o,q,p){
@@ -165,7 +173,7 @@ const HairLab=(()=>{
   for(let i=0;i<4;i++){
    const t=i/3,x=q.c[2*i],y=q.c[2*i+1],size=a[0]*(1-t)+b[0]*t,press=a[1]*(1-t)+b[1]*t;
    if(s.angle==null)s.angle=Math.atan2(q.c[7]-q.c[1],q.c[6]-q.c[0]);
-   const {ux,uy,width,lag}=advance(s,p,x,y,size,press),m=place(p,s.index,width,size?lag/size:0);
+   const {ux,uy,width,lag}=advance(s,p,x,y,size,press),m=place(p,s.index,width,size?lag/size:0,p.turn);
    c.push(x-ux*m.back*size-uy*m.side*size,y-uy*m.back*size+ux*m.side*size)
   }
   const d=place(p,s.index,1,0).d;
@@ -184,8 +192,12 @@ const HairLab=(()=>{
    const {ux,uy,width,lag}=advance(s,p,x,y,size,press);
    // Round the leading and trailing caps without breaking joins between curves.
    const endShift=p.shape==='round'?size*.37*(1-tip):0;
-   const along=lag*(1+stagger*.42)+endShift-(o.head?2*endShift*(1-t)**3:0);
-   const side=size*width*.5*(f+stagger*(p.shape==='split'?.64:.27)/n*loose*(1-pull)+(p.shape==='split'?Math.sign(lane)*.10:0));
+   let along=lag*(1+stagger*.42)+endShift-(o.head?2*endShift*(1-t)**3:0);
+   let side=size*width*.5*(f+stagger*(p.shape==='split'?.64:.27)/n*loose*(1-pull)+(p.shape==='split'?Math.sign(lane)*.10:0));
+   if(p.turn){
+    const drag=lag*(1+stagger*.42),back=along-drag,c=Math.cos(p.turn),n=Math.sin(p.turn);
+    along=drag+back*c+side*n;side=side*c-back*n
+   }
    c.push(x-ux*along-uy*side,y-uy*along+ux*side)
   }
   const radius=p.thick/100*(p.shape==='split'?1+.32*stagger:1)*(.65+.35*tip);
@@ -195,5 +207,5 @@ const HairLab=(()=>{
  // The open settings preview redraws when a bristle option changes.
  let watcher=null;
  const changed=()=>watcher?.();
- return {add,config,show,advance,path,cells,stride,fill,gather,held,arrange,layouts,watch:f=>{watcher=f}}
+ return {add,config,show,advance,path,cells,stride,fill,gather,held,facing,arrange,layouts,changed,watch:f=>{watcher=f}}
 })();
