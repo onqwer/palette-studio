@@ -1,6 +1,6 @@
 
 
-const VERSION = 'palette-studio-v0.1.25';
+const VERSION = 'palette-studio-v0.1.26';
 const SHELL = [
   'assets/studio/prev/phys-oil-filbert.png',
   'assets/studio/prev/phys-oil-flat.png',

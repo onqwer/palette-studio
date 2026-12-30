@@ -103,7 +103,7 @@ function soundSettings(base, raw) {
   return out;
 }
 const settings = soundSettings({
-  fingerDraw: true, penSeen: false, quickShape: true, oilMix: 0.5, curve: 1, atelierSens: 6, symmetry: 'off', palmSize: 70, showInput: false, brushPreview: 0, tiltFix: null, fingerTool: 'draw', fingerHold: 'none',
+  fingerDraw: true, penSeen: false, quickShape: true, oilMix: 0.5, curve: 1, atelierSens: 6, symmetry: 'off', palmSize: 70, showInput: false, brushPreview: 1, tiltFix: null, fingerTool: 'draw', fingerHold: 'none',
   recent: ['#000000', '#ffffff', '#e8483b', '#2f6fdb'],
   color: '#000000', color2: '#ffffff',
   tools: {
@@ -136,6 +136,8 @@ function matchIpad(s) {
 }
 if (matchIpad(settings)) saveSettings();
 if (settings.showBrushPreview != null) { settings.brushPreview = settings.showBrushPreview ? 1 : 0; delete settings.showBrushPreview; saveSettings(); }
+// Off used to be the default and was saved with every other setting, so turn it on once.
+if (!settings.previewRev) { settings.previewRev = 1; if (!settings.brushPreview) settings.brushPreview = 1; saveSettings(); }
 if (new URLSearchParams(location.search).get('preview') === 'stamp') {
   settings.brushPreview = 1;
   saveSettings();
@@ -2785,7 +2787,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.25';
+const APP_VERSION = '0.1.26';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();

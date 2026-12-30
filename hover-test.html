@@ -7,7 +7,7 @@
 *{box-sizing:border-box}body{margin:0;background:#f4f3ee;color:#202e31;font:16px/1.5 system-ui;display:flex;flex-direction:column;height:100dvh;padding:16px;gap:12px}header,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}a{color:#23695d;margin-left:auto}p{margin:0}#pad{flex:1;min-height:200px;background:radial-gradient(#d9e0dd 1px,transparent 1px) 0 0/22px 22px white;border:1px solid #cedad5;border-radius:18px;touch-action:none;user-select:none;-webkit-user-select:none;display:grid;place-items:center;color:#52716c}#dot{position:fixed;pointer-events:none;transform:translate(-50%,-50%);width:36px;height:36px;border-radius:50%;border:2px solid #096456;background:#188c7033}button{padding:10px 14px;background:#155e52;color:white;border:0;border-radius:10px;font:inherit}button:disabled{opacity:.4}output{font-weight:600}small{color:#47655e}
 </style>
 <header><b>Palette Studio · 0.5 mm 호버 시험</b><a href="./">앱으로</a></header>
-<p>점선 영역에서 펜슬을 화면에 닿지 않게 좌우로 움직인 후 한 번 찍고 떼세요.</p>
+<p>점선 영역에서 펜슬을 화면에 닿지 않게 좌우로 움직인 후 한 번 찍고 떼세요. 이어서 손바닥을 얹은 채로도 움직여 보세요.</p>
 <section style="padding:10px 14px;background:#153c37;color:white;border-radius:12px;font-variant-numeric:tabular-nums">
 <b id="health">진단 2 · 스크립트 실행 안 됨</b>
 <div id="events">입력 대기</div>
@@ -21,10 +21,10 @@
 <small id="note">거리값이 바뀌면 두께를 아는 0.5 mm 비전도성 시트를 화면에 놓고, 펜촉을 시트 위에 가볍게 댄 채 다른 손으로 지정하세요. 시트를 치운 뒤 다시 시험하세요.</small>
 <script>
 const get=id=>document.getElementById(id), pad=get('pad'), dot=get('dot'), set=get('set');
-const stats={hover:0,pen:0,touch:0,mouse:0,other:0,stylus:0};
+const stats={palm:0,hover:0,pen:0,touch:0,mouse:0,other:0,stylus:0};
 let pressed=false, first=null;
 function report(type){
-  get('events').textContent='펜 공중 이동 '+stats.hover+' · 펜 접촉 '+stats.pen+' · 터치 '+stats.touch+' · 마우스 '+stats.mouse+' · 터치펜 '+stats.stylus;
+  get('events').textContent='펜 공중 이동 '+stats.hover+' · 손 얹은 공중 이동 '+stats.palm+' · 펜 접촉 '+stats.pen+' · 터치 '+stats.touch+' · 마우스 '+stats.mouse+' · 터치펜 '+stats.stylus;
   get('result').textContent=(first!==null ? (first ? '첫 접촉 전 펜 이동 감지' : '첫 접촉 전 펜 이동 없음') :
     stats.hover ? '공중 이동 감지' : stats.touch || stats.mouse || stats.stylus ? '펜 호버 미확인' : '펜을 움직여 보세요')+' · '+type;
 }
@@ -40,6 +40,11 @@ for(const name of ['pointermove','pointerdown','pointerup','pointercancel','poin
     report((t||'기타')+' '+name);
   },true);
 }
+// With a palm or finger down, WebKit reports Pencil hover as mousemove only.
+const resting=new Set();
+pad.addEventListener('pointerdown',e=>{if(e.pointerType==='touch')resting.add(e.pointerId)},true);
+for(const name of ['pointerup','pointercancel'])pad.addEventListener(name,e=>resting.delete(e.pointerId),true);
+pad.addEventListener('mousemove',e=>{if(resting.size&&!e.buttons&&!pressed){stats.palm++;report('mousemove')}});
 pad.addEventListener('touchstart',e=>{
   const kind=e.changedTouches[0]?.touchType;
   if(kind==='stylus')stats.stylus++;

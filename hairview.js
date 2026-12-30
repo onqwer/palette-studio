@@ -4,6 +4,8 @@
 // borrowing the live engine would bake the wet paint on the user's layer.
 const HairView=(()=>{
  const STROKE=70, PRESS=.8, FEATHER_PX=2.5;
+ // Share of the section picture that one brush size covers.
+ const SCALE={wc:.84,oil:.92};
  const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
  const step=(a,b,x)=>{const t=clamp((x-a)/(b-a));return t*t*(3-2*t)};
  const ease=x=>x*x*(3-2*x);
@@ -34,7 +36,8 @@ const HairView=(()=>{
   ctx.drawImage(tip,-1,-1,2,2);ctx.restore()
  }
  function wcSection(ctx,w,h,b,p,tip,spec){
-  const size=w*.84,list=section(p,2*wcRadius(spec,size,PRESS),PRESS);
+  const size=w*SCALE.wc,wide=2*wcRadius(spec,size,PRESS);
+  const list=p.enabled?section(p,wide,PRESS):[{x:0,y:0,r:wide/2}];
   for(const d of list){
    const x=w/2+d.x,y=h/2+d.y;
    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(x,y,d.r,0,7);ctx.fill();
@@ -166,9 +169,10 @@ const HairView=(()=>{
   ctx.putImageData(img,0,0)
  }
  function oilSection(ctx,w,h,b,p,info,flow){
-  const o=oilState(b,p,info,flow),motion={},size=w*.92,a=new Float32Array(w*h);
+  const o=oilState(b,p,info,flow),motion={},size=w*SCALE.oil,a=new Float32Array(w*h);
   oilAim(o,b,p,motion,-3*size,0,size,PRESS);oilAim(o,b,p,motion,0,0,size,PRESS);
-  oilDab(o,w,h,w/2,h/2,size,(x,y,v,groove,rim)=>{a[y*w+x]=v*(o.knife?.74+.26*rim:.35+.65*groove)});
+  if(!p.enabled)for(let j=0;j<h;j++)for(let i=0;i<w;i++)a[j*w+i]=oilHeight(o,(i+.5-w/2)/size,(j+.5-h/2)/size);
+  else oilDab(o,w,h,w/2,h/2,size,(x,y,v,groove,rim)=>{a[y*w+x]=v*(o.knife?.74+.26*rim:.35+.65*groove)});
   putAlpha(ctx,w,h,a)
  }
  function oilStroke(ctx,w,h,b,p,info,flow,weave){
@@ -259,5 +263,5 @@ const HairView=(()=>{
    }
   }
  }
- return {prepare,section}
+ return {prepare,section,SCALE}
 })();

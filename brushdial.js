@@ -192,6 +192,27 @@ const BrushDial = (() => {
     const c = canvasOf(m.w, m.h), x = c.getContext('2d'), d = x.createImageData(m.w, m.h); for (let i = 0; i < m.w * m.h; i++) d.data[i * 4 + 3] = m.a[i];
     x.putImageData(d, 0, 0); _tipCache.set(m, c); return c;
   }
+  // Live brushes have no plain stamp. Their head is drawn once per setting and reused.
+  const HEAD = 384, _heads = new Map();
+  function liveHead(b) {
+    const stamp = BrushShelf.live(b).tip || null;
+    const key = JSON.stringify([settings.hair?.[b.id], b.wcs, b.angle, b.tipName, b.tipFit, b.tipGeometry]);
+    let h = _heads.get(b.id);
+    if (!h) _heads.set(b.id, h = { img: null, key: '', stamp: null });
+    if (h.key === key && h.stamp === stamp) return h.img;
+    h.key = key; h.stamp = stamp;
+    (h.view ||= HairView.prepare(b)).then(view => {
+      if (h.key !== key || h.stamp !== stamp) return;
+      const c = canvasOf(HEAD, HEAD), x = c.getContext('2d', { willReadFrequently: true });
+      view.paint(x, HEAD, HEAD, 'section', stamp);
+      const d = x.getImageData(0, 0, HEAD, HEAD);
+      for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i] > 40 ? 255 : 0;
+      x.putImageData(d, 0, 0); h.img = c; requestRender();
+    }).catch(() => { h.view = null; });
+    return h.img;
+  }
+  const _ids = new WeakMap(); let _next = 0;
+  const idOf = img => { if (!_ids.has(img)) _ids.set(img, ++_next); return _ids.get(img); };
   function box() {
     if (_box) return _box; const v = document.getElementById('view'); if (!v) return null;
     _box = canvasOf(1, 1); _box.id = 'tipEdge'; v.after(_box); return _box;
@@ -199,7 +220,7 @@ const BrushDial = (() => {
   const hide = () => { if (_box) _box.style.display = 'none'; };
 
   function paint(c, t) {
-    const key = t ? [t.b.id, Math.round(t.size), t.aspect.toFixed(3), t.angle.toFixed(2), !!t.img].join() : 'x'; if (key === _made) return; _made = key;
+    const key = t ? [t.b.id, Math.round(t.size), t.aspect.toFixed(3), t.angle.toFixed(2), idOf(t.img)].join() : 'x'; if (key === _made) return; _made = key;
     if (!t) { c.width = c.height = CROSS; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, CROSS / 2, CROSS, 1); x.fillRect(CROSS / 2, 0, 1, CROSS); return; }
     const k = Math.min(1, TOP / t.size), D = Math.max(1, t.size * k), im = t.img, u = D / Math.max(im.width, im.height), n = Math.ceil(D * Math.max(1, t.aspect) * 1.42) + 4; c.width = c.height = n;
     const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.translate(n / 2, n / 2); x.rotate(t.angle); x.scale(1, t.aspect); x.drawImage(im, -im.width * u / 2, -im.height * u / 2, im.width * u, im.height * u); x.setTransform(1, 0, 0, 1, 0, 0);
@@ -232,15 +253,18 @@ const BrushDial = (() => {
     function leavePreview() {
       if (!_ptr.center) { _ptr.active = false; hide(); }
     }
+    // Only the pointer that draws moves the preview; a resting palm must not.
+    const other = e => stroke ? stroke.pid !== e.pointerId : e.pointerType === 'touch';
+    const leave = e => { if (stroke ? stroke.pid === e.pointerId : e.pointerType !== 'touch' || e.pointerId === _ptr.by) leavePreview(); };
     function track(e) {
-      if (_ptr.center) return;
+      if (_ptr.center || other(e)) return;
       if (e.target !== canvas && !stroke) return leavePreview();
       const x = e.clientX - VL, y = e.clientY - VT;
       if (x < 0 || y < 0 || x > VW || y > VH) return leavePreview();
-      _ptr.x = e.clientX; _ptr.y = e.clientY;
+      _ptr.x = e.clientX; _ptr.y = e.clientY; _ptr.by = e.pointerId;
       _ptr.active = true;
       if (!mode()) return hide();
-      if (e.pointerType === 'pen' && !stroke && !e.buttons && doc) {
+      if (!stroke && !e.buttons && doc) {
         _overlayDraw(null, viewScale(viewM));
       } else requestRender();
     }
@@ -248,14 +272,19 @@ const BrushDial = (() => {
       if (e.pointerType === 'pen' && !e.buttons) track(e);
     }, { passive: true });
     document.addEventListener('pointermove', track, { passive: true, capture: true });
+    // While a palm or finger rests on the screen, WebKit sends Pencil hover only as
+    // mousemove and drops the pointermove (PointerCaptureController::pointerEventForMouseEvent).
+    document.addEventListener('mousemove', e => {
+      if (stroke || e.buttons || (_ptr.active && Math.abs(_ptr.x - e.clientX) < 1 && Math.abs(_ptr.y - e.clientY) < 1)) return;
+      track(e);
+    }, { passive: true, capture: true });
+    canvas.addEventListener('mouseleave', () => { if (!stroke) leavePreview(); }, { passive: true });
     for (const name of ['pointerleave', 'pointercancel'])
-      canvas.addEventListener(name, leavePreview, { passive: true });
+      canvas.addEventListener(name, leave, { passive: true });
     window.addEventListener('blur', leavePreview);
     document.addEventListener('visibilitychange', leavePreview);
 
-    document.addEventListener('pointerup', () => {
-      if (!_ptr.center) { _ptr.active = false; hide(); }
-    }, { passive: true });
+    document.addEventListener('pointerup', leave, { passive: true });
     document.addEventListener('pointerleave', () => {
       if (!_ptr.center) { _ptr.active = false; hide(); }
     }, { passive: true });
@@ -272,9 +301,11 @@ const BrushDial = (() => {
     const b = curB || _brush, c = box(); if (!b || !c) return;
     const st = typeof stroke !== 'undefined' && stroke && stroke.brush === b ? stroke.tipNow : null;
 
-    const img = mode() === 1 && !['vector', 'vecEraser', 'live'].includes(tool) && !b.rib && !b.wc && !b.oil ? tipImage(b) : null;
-    paint(c, img && { b, img, size: Math.max(1, (st ? st.size : T().size) * scale * DPR), aspect: st ? st.squash : b.aspect || 1, angle: st ? st.angle : asgOf(b) * (b.angle || 0) });
-    const size = (st ? st.size : T().size) * scale * DPR, z = img ? Math.max(1, size / TOP) : 1, x = _ptr.center ? VL + VW / 2 : _ptr.x, y = _ptr.center ? VT + VH / 2 : _ptr.y, w = c.width * z;
+    const live = b.wc || b.oil;
+    const img = mode() !== 1 || ['vector', 'vecEraser'].includes(tool) || b.rib ? null : live ? liveHead(b) : tipImage(b);
+    const full = (st ? st.size : T().size) * scale * DPR / (img && live ? HairView.SCALE[b.wc ? 'wc' : 'oil'] : 1);
+    paint(c, img && { b, img, size: Math.max(1, full), aspect: live ? 1 : st ? st.squash : b.aspect || 1, angle: live ? Math.atan2(viewM.b, viewM.a) : st ? st.angle : asgOf(b) * (b.angle || 0) });
+    const z = img ? Math.max(1, full / TOP) : 1, x = _ptr.center ? VL + VW / 2 : _ptr.x, y = _ptr.center ? VT + VH / 2 : _ptr.y, w = c.width * z;
     Object.assign(c.style, { display: 'block', width: w / DPR + 'px', height: w / DPR + 'px', transform: `translate(${Math.round(x * DPR - w / 2) / DPR}px, ${Math.round(y * DPR - w / 2) / DPR}px)` });
   }
 
