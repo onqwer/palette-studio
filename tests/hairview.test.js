@@ -76,7 +76,7 @@ test('Irregularity runs from an even head to a scattered one',()=>{
 test('Bundle count stops at what each engine can draw',()=>{
   settings.hair={w:{count:999},o:{count:999}};
   const oil=HairLab.config({id:'o',oil:'round'}).count;
-  assert.equal(HairLab.config({id:'w',wc:'round'}).count,32);
+  assert.equal(HairLab.config({id:'w',wc:'round'}).count,64);
   assert.equal(oil,64);
   assert.ok(src('oil.js').includes('uCell['+oil+']'));
   settings.hair={};

@@ -1,5 +1,5 @@
 'use strict';
-// Stateful bundles follow the handle with distance-based relaxation, independent of timestamps.
+// Pressure controls deformation, elapsed time controls recovery.
 const HairLab=(()=>{
  const presets=[
  ['wc-round','물리 둥근붓','round',9,62,56,46,52],
@@ -11,7 +11,7 @@ const HairLab=(()=>{
  ['oil-flat','덧칠 나이프','knife',1,100,0,0,100],
  // The same blade without paint of its own: it scrapes wet paint and drags it along.
  ['oil-flat','긁기 나이프','knife',1,100,0,0,100,'scraper']];
- const fields=[['chaos','불규칙 정도'],['count','붓모 다발 수',3,32],['thick','다발 굵기',3,50],['spring','탄성'],['spread','벌어짐'],['bend','휘어짐'],['clump','뭉침']];
+ const fields=[['chaos','불규칙 정도'],['count','붓모 다발 수',3,64],['thick','다발 굵기',1,50],['randomness','난수 강도'],['spread','벌어짐 (필압)'],['clump','뭉침']];
  // Watercolor runs one paint pass per bundle, oil draws them all in one stamp (uCell[64]).
  const limit=(b,k,max)=>k==='count'&&b.oil?64:max;
  // 'own' is the head each brush was designed with; the others replace it.
@@ -22,12 +22,12 @@ const HairLab=(()=>{
  function add(list,register){
   for(const [id,name,shape,count,spring,spread,bend,clump,own] of presets){
    const b=list.find(x=>x.id===id);if(!b)continue;
-   register({...b,...b._orig,id:'phys-'+id.split('-')[0]+'-'+(own||shape),name,...(shape==='knife'&&!own?{oil0:{...b.oil0,...loaded}}:{}),physics:{enabled:true,shape,count,spring,spread,bend,clump,scrape:own==='scraper'}})
+   register({...b,...b._orig,id:'phys-'+id.split('-')[0]+'-'+(own||shape),name,...(shape==='knife'&&!own?{oil0:{...b.oil0,...loaded}}:{}),physics:{enabled:true,shape,count:shape==="knife"?1:64,spring,spread,bend,clump,scrape:own==='scraper'}})
   }
  }
  function config(b){
-  const base={enabled:false,shape:b.wc||b.oil,count:9,spring:55,spread:60,bend:50,clump:45,chaos:50,...b.physics},saved=settings.hair?.[b.id];
-  const p={...base,...saved};
+  const base={enabled:false,shape:b.wc||b.oil,count:64,randomness:25,spring:55,spread:60,bend:50,clump:45,chaos:50,...b.physics},saved=settings.hair?.[b.id];
+  const p={...base,...saved,spring:base.spring,bend:base.bend};
   if(!layouts.some(([k])=>k===p.layout))p.layout='own';
   // Up to 0.1.23 clump and count also set the thickness. Keep that look once.
   // Those saves hold every field, so they are recognised by the shape.
@@ -36,7 +36,7 @@ const HairLab=(()=>{
   p.usual=100*native(base);p.rest=base.clump;p.lanes=base.count;
   if(saved?.shape&&saved.thick==null){p.thick=Math.max(3,Math.min(50,100*native(p)));p.clump=base.clump}
   // Until the slider is touched, each arrangement starts from a thickness that suits it.
-  if(p.thick!=null)p.thick=Math.max(3,Math.min(50,Number(p.thick)||p.usual));
+  if(p.thick!=null)p.thick=Math.max(1,Math.min(50,Number(p.thick)||p.usual));
   p.thick??=p.layout==='own'?p.usual:['line','split'].includes(p.layout)?140/base.count:84/Math.sqrt(base.count);
   for(const [k,,min=0,max=100] of fields)if(k!=='thick'){
    // A damaged save falls back to the brush's own value.
@@ -49,11 +49,11 @@ const HairLab=(()=>{
   const host=$('hairMenu');host.classList.toggle('hidden',tool!=='live'||!(b.wc||b.oil));
   if(host.classList.contains('hidden'))return;
   const p=config(b),knife=p.shape==='knife',box=$('hairFields');
-  const save=k=>{(settings.hair??={})[b.id]={...settings.hair[b.id],[k]:p[k]};saveSettings()};
+  const save=k=>{(settings.hair??={})[b.id]={...settings.hair[b.id],[k]:p[k]};delete settings.hair[b.id].spring;delete settings.hair[b.id].bend;saveSettings()};
   $('hairOn').checked=p.enabled;$('hairOn').onchange=e=>{p.enabled=e.target.checked;save('enabled');buildBrushList()};
   $('hairToggle').hidden=knife;host.querySelector('summary').textContent=knife?(p.scrape?'긁기 나이프':'덧칠 나이프')+' · 안료 혼합':'붓모 물리 · 안료 혼합';
   $('pigmentOn').checked=settings.spectral!==false;
-  $('pigmentOn').onchange=e=>{settings.spectral=e.target.checked;saveSettings()};
+  $('pigmentOn').onchange=e=>{settings.spectral=e.target.checked;delete settings.hair[b.id].spring;delete settings.hair[b.id].bend;saveSettings()};
   box.replaceChildren();
   if(p.scrape){
    const note=document.createElement('p');note.className='hint';
@@ -77,6 +77,7 @@ const HairLab=(()=>{
    }
   }
   if(p.enabled&&!knife)for(const [k,label,min=0,max=100] of fields){
+   if(k==='randomness'&&p.layout!=='own')continue;
    if(k==='chaos'&&p.layout!=='random')continue;
    const row=document.createElement('label');row.className='paint-range';
    row.innerHTML=label+' <span></span><input type="range" id="hair-'+k+'" min="'+min+'" max="'+limit(b,k,max)+'">';
@@ -85,18 +86,27 @@ const HairLab=(()=>{
   }
   $('hairReset').onclick=()=>{if(settings.hair)delete settings.hair[b.id];saveSettings();buildBrushList()}
  }
- function advance(state,p,x,y,size,press){
-  const dx=x-(state.x??x),dy=y-(state.y??y),len=Math.hypot(dx,dy);
-  state.x=x;state.y=y;
-  const rate=1-Math.exp(-len/Math.max(.3,size*(.012+.23*p.bend/100)*(1.3-p.spring/100)));
-  if(len>.00001){
+ function advance(state,p,x,y,size,press,time){
+  const load=Math.max(0,Math.min(1,press));
+  const now=time??((state.time??0)+1000/120);
+  const dt=Math.max(0,now-(state.time??now));
+  state.time=now;
+  // Tunable approximations in ms, independent of event frequency.
+  const tau=25+220*(1-p.spring/100);
+  const contact=load+Math.max(0,(state.contact??load)-load)*Math.exp(-dt/tau);
+  state.contact=contact;
+  const dx=x-(state.tx??x),dy=y-(state.ty??y),len=Math.hypot(dx,dy);
+  const blade=p.shape==="knife";
+  const lag=blade?0:Math.min(len,size*.46*p.bend/100*contact);
+  if(len>1e-6){
    const a=Math.atan2(dy,dx),old=state.angle??a;
+   const distance=blade?(.012+.23*p.bend/100)*(1.3-p.spring/100):.07;
+   const rate=1-Math.exp(-len/Math.max(.3,size*distance));
    state.angle=old+Math.atan2(Math.sin(a-old),Math.cos(a-old))*rate
   }
-  const a=state.angle??0,ux=Math.cos(a),uy=Math.sin(a);
-  const width=(.38+.6*p.spread/100)*(.58+.42*press);
-  const lag=size*.13*p.bend/100*(1-.6*p.spring/100)*press;
-  return {ux,uy,width,lag}
+  state.tx=x-(len?dx/len*lag:0);state.ty=y-(len?dy/len*lag:0);
+  const a=state.angle??0,width=.38+.60*p.spread/100*contact;
+  return {ux:Math.cos(a),uy:Math.sin(a),width,lag,x:state.tx,y:state.ty,contact}
  }
  // Unit positions of the bundles: u runs forward, v sideways, k scales thickness.
  const spots=new Map();
@@ -206,27 +216,29 @@ const HairLab=(()=>{
  const turned=(p,s)=>held(p)?p.turn-s.angle:p.turn;
  function path(o,q,p){
   if(p.layout==='own')return ownPath(o,q,p);
-  const c=[],a=q.a.slice(),b=q.b.slice(),s=o.hair;
+  const c=[],a=q.a.slice(),b=q.b.slice(),s=o.hair,start=s.time??q.time??0;
   for(let i=0;i<4;i++){
    const t=i/3,x=q.c[2*i],y=q.c[2*i+1],size=a[0]*(1-t)+b[0]*t,press=a[1]*(1-t)+b[1]*t;
    if(s.angle==null)s.angle=Math.atan2(q.c[7]-q.c[1],q.c[6]-q.c[0]);
-   const {ux,uy,width,lag}=advance(s,p,x,y,size,press),m=place(p,s.index,width,size?lag/size:0,turned(p,s));
-   c.push(x-ux*m.back*size-uy*m.side*size,y-uy*m.back*size+ux*m.side*size)
+   const load=q.load?q.load[0]*(1-t)+q.load[1]*t:press;
+   const {ux,uy,width,x:tx,y:ty}=advance(s,p,x,y,size,load,q.time==null?undefined:start+(q.time-start)*t),lag=0,m=place(p,s.index,width,size?lag/size:0,turned(p,s));
+   c.push(tx-ux*m.back*size-uy*m.side*size,ty-uy*m.back*size+ux*m.side*size)
   }
   const d=place(p,s.index,1,0).d;
   a[0]*=d;b[0]*=d;
   return {c,a,b}
  }
  function ownPath(o,q,p){
-  const c=[],a=q.a.slice(),b=q.b.slice(),s=o.hair;
+  const c=[],a=q.a.slice(),b=q.b.slice(),s=o.hair,start=s.time??q.time??0;
   const index=s.index,n=p.count,pull=gather(p),lane=(index+.5)*2/n-1;
   const mid=Math.floor(index/3)*3,size3=Math.min(3,n-mid),f=pull?lane+((mid+size3/2)*2/n-1-lane)*pull:lane;
   const tip=p.shape==='flat'?1:Math.sqrt(1-lane*lane);
-  const stagger=Math.sin(index*17+1),loose=1-Math.min(p.clump,p.rest)/100;
+  const variation=p.randomness/100,stagger=Math.sin(index*17+1)*variation,loose=1-Math.min(p.clump,p.rest)/100;
   for(let i=0;i<4;i++){
    const t=i/3,x=q.c[2*i],y=q.c[2*i+1],size=a[0]*(1-t)+b[0]*t,press=a[1]*(1-t)+b[1]*t;
    if(s.angle==null)s.angle=Math.atan2(q.c[7]-q.c[1],q.c[6]-q.c[0]);
-   const {ux,uy,width,lag}=advance(s,p,x,y,size,press);
+   const load=q.load?q.load[0]*(1-t)+q.load[1]*t:press;
+   const {ux,uy,width,x:tx,y:ty}=advance(s,p,x,y,size,load,q.time==null?undefined:start+(q.time-start)*t),lag=0;
    // Round the leading and trailing caps without breaking joins between curves.
    const endShift=p.shape==='round'?size*.37*(1-tip):0;
    let along=lag*(1+stagger*.42)+endShift-(o.head?2*endShift*(1-t)**3:0);
@@ -236,10 +248,11 @@ const HairLab=(()=>{
     const drag=lag*(1+stagger*.42),back=along-drag,c=Math.cos(turn),n=Math.sin(turn);
     along=drag+back*c+side*n;side=side*c-back*n
    }
-   c.push(x-ux*along-uy*side,y-uy*along+ux*side)
+   c.push(tx-ux*along-uy*side,ty-uy*along+ux*side)
   }
-  const radius=p.thick/100*(p.shape==='split'?1+.32*stagger:1)*(.65+.35*tip);
+  const radius=p.thick/100*(1+.43*variation*Math.sin(index*23+7))*(p.shape==='split'?1+.32*stagger:1)*(.65+.35*tip);
   a[0]*=radius;b[0]*=radius;
+  for(const end of [a,b])end[1]=Math.min(1,end[1]*(1+.45*variation*Math.sin(index*47+3)));
   return {c,a,b}
  }
  // The open settings preview redraws when a bristle option changes.

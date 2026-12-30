@@ -140,10 +140,10 @@ const HairView=(()=>{
      open=1-step(1.3,1.5,Math.abs(far));if(!open)continue;
      lane=mid+clamp(far,-1.49,1.49)
     }
-    const cell=Math.floor(lane),offset=Math.sin(cell*17+1),reach=Math.abs(along+o.lag*(1+offset*.42));
+    const cell=Math.floor(lane),offset=Math.sin(cell*17+1)*o.own.variation,reach=Math.abs(along+o.lag*(1+offset*.42));
     if(reach>=.43)continue;
-    const groove=1-step((.16+.21*loose)*fill,(.46+.2*loose)*fill,Math.abs(lane-cell-.5+offset*.10*(1-loose)));
-    let v=oilHeight(o,px,py)*(1-step(.23,.43,reach))*(1-step(.45,.5,side))*(.68+.32*groove)*open;
+    const groove=1-step((.16+.21*loose)*fill,(.46+.2*loose)*fill,Math.abs((lane-cell-.5+offset*.29)/(1+.43*o.own.variation*Math.sin(cell*23+7))));
+    let v=oilHeight(o,px,py)*(1-step(.23,.43,reach))*(1-step(.45,.5,side))*(.68+.32*groove)*open*(1+.45*o.own.variation*Math.sin(cell*47+3));
     if(fill<1)v*=1+(groove-1)*Math.min(1,(1-fill)*2);
     if(v>0)each(i,j,v,groove,step(.33,.47,side))
    }
@@ -168,17 +168,17 @@ const HairView=(()=>{
  function oilState(b,p,info,flow,weave){
   const s=Oil.SPECS[b.oil],m=Oil.medium(oilSet(b).medium),mix=([a,c])=>(1-flow)*a+flow*c;
   const grain=oilSet(b).fiber===false?0:m.tooth/50;
-  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:p.count}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:clamp(mix(s.smooth)+(50-m.bristles)/100),
+  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:p.count,variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:clamp(mix(s.smooth)+(50-m.bristles)/100),
    thick:mix(s.thick)*m.thickness/50,load:flow*Math.max(1,m.load/50),knife:p.shape==='knife',scrape:!!p.scrape,
    resist:clamp(m.viscosity/100),fluid:1.4-.008*m.viscosity,exchange:settings.oilMix??Oil.MIX}
  }
  function oilAim(o,b,p,motion,x,y,size,press){
-  const R=DynRange.of(b),q=Oil.pose(b.oil,size,press,true,null,null,R?SPEED:0,R),f=HairLab.advance(motion,p,x,y,q.size,q.press);
+  const R=DynRange.of(b),q=Oil.pose(b.oil,size,press,true,null,null,R?SPEED:0,R),f=HairLab.advance(motion,p,x,y,q.size,press);
   const turn=Math.PI-HairLab.tipAngle(p,f.ux,f.uy,0,q.az)-(b.angle||0),tilt=Oil.SPECS[b.oil].tilt;
   // Without tilt data the engine assumes a pen held at 45 degrees.
   const grow=1+.7*tilt;
   o.ca=Math.cos(q.az);o.sa=Math.sin(q.az);o.tiltY=grow;o.tiltX=grow/(1+1.25*tilt*(1-Math.max(Math.sin(q.alt),.2)));
-  const rot=(b.angle||0)+HairLab.lean(p),aim=rot!==0||HairLab.held(p),lag=f.lag/Math.max(1,q.size);
+  const rot=(b.angle||0)+HairLab.lean(p),aim=rot!==0||HairLab.held(p),lag=0;
   const own=aim?HairLab.facing(p,f.ux,f.uy,0,rot):0,off=aim?Math.atan2(f.uy,f.ux)-own:0;
   Object.assign(o,{tx:f.ux,ty:f.uy,ux:aim?Math.cos(own):f.ux,uy:aim?Math.sin(own):f.uy,width:f.width,lag:p.layout==='own'?lag*Math.cos(off):lag,cells:p.shape==='knife'||p.layout==='own'?null:HairLab.cells(p,f.width,lag,off),press:q.press,cos:Math.cos(turn),sin:Math.sin(turn)});
   return q.size
@@ -216,7 +216,7 @@ const HairView=(()=>{
    if(o.scrape){
     held=patch(x)?Math.min(1,held+.05):held*.99;
     const e=clamp((press-.1)/.7),depth=e*e*(3-2*e);
-    oilDab(o,w,h,x,y,size,(i,j,hgt)=>{
+    oilDab(o,w,h,p.enabled?motion.tx:x,p.enabled?motion.ty:y,size,(i,j,hgt)=>{
      const k=j*w+i,n=o.weave?.n,q=n?((j+.5)*n/500|0)%n*n+((i+.5)*n/500|0)%n:0;
      const weave=.75-.55*(.5+.5*(n?clamp((o.weave.rgb[3*q]-121/255)*6,-1,1):0));
      const stain=Math.max((patch(i)?1:0)*(1-depth+depth*weave),weave*held);
@@ -224,7 +224,7 @@ const HairView=(()=>{
     });
     return
    }
-   oilDab(o,w,h,x,y,size,(i,j,hgt,groove,rim,plane=1)=>{
+   oilDab(o,w,h,p.enabled?motion.tx:x,p.enabled?motion.ty:y,size,(i,j,hgt,groove,rim,plane=1)=>{
     const vx=(i+.5-x)/size+.5,vy=(j+.5-y)/size+.5;
     const k=j*w+i,old=height[k];
     let gap=1.5-o.press-hgt;

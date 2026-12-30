@@ -483,9 +483,9 @@ function dab(st, x, y, p, tiltInfo) {
   st.pdx = x; st.pdy = y; st.k = (st.k ?? -1) + 1;
   const b = st.brush, g = st.frg;
   if (st.oilr) {
-    const q = Oil.pose(b.oil, st.size, p, st.ptype === 'pen', tiltInfo && tiltInfo.alt, tiltInfo && tiltInfo.azF, st.vAt || 0, st.dyn), rot = b.angle || 0, r = q.size / 2 + 3 + ProcGen.liveRadius(st.size,b.tipGeometry?.soft||0);
-    st.stepSize = q.size; growBox(st, x, y, r); Oil.add({ b: 0, x, y, force: st.force, size: q.size, press: q.press, alt: q.alt, az: q.az, rot, flip: false });
-    if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, force: st.force, size: q.size, press: q.press, alt: q.alt, az: m.a, face: m.flip ? m.a + q.az : m.a - q.az, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
+    const q = Oil.pose(b.oil, st.size, p, st.ptype === 'pen', tiltInfo && tiltInfo.alt, tiltInfo && tiltInfo.azF, st.vAt || 0, st.dyn), rot = b.angle || 0, r = q.size * (st.hairMotion?1:.5) + 3 + ProcGen.liveRadius(st.size,b.tipGeometry?.soft||0);
+    st.stepSize = q.size; growBox(st, x, y, r); Oil.add({ b: 0, x, y, force: st.force, size: q.size, press: q.press, load:p, time:st.inT, alt: q.alt, az: q.az, rot, flip: false });
+    if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, force: st.force, size: q.size, press: q.press, load:p, time:st.inT, alt: q.alt, az: m.a, face: m.flip ? m.a + q.az : m.a - q.az, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
     return;
   }
 
@@ -875,7 +875,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   const seed = b.atelier ? atelierSeed() : null, frg = seed != null ? atelierGen(seed) : null;
   const inkA = mode === 'erase' || mode === 'smudge' ? 1 : inkAlpha(L);
   const ink = frg && b.colorJitterStroke && mode === 'paint' && !L.isMask ? varyTipColor(hexToHsv(settings.color), b.colorJitterStroke, [frg.u(), frg.u(), frg.u()]) : settings.color;
-  stroke = { pid, ptype, mode, brush: b, size: b.atelier && usesCalcTip(b) ? BrushIO.calcBase(cfg.size) : cfg.size, ...strokeLevels(tool, b, cfg), layer: L, sel, sym: mode === 'smudge' || settings.symmetry === 'off' ? null : settings.symmetry,
+  stroke = { pid, ptype, mode, brush: b, hairMotion:(oil||mode==="live")&&HairLab.config(b).enabled, size: b.atelier && usesCalcTip(b) ? BrushIO.calcBase(cfg.size) : cfg.size, ...strokeLevels(tool, b, cfg), layer: L, sel, sym: mode === 'smudge' || settings.symmetry === 'off' ? null : settings.symmetry,
     tip: coloredTip(b, mode === 'erase' || L.isMask ? (mode === 'erase' ? '#000000!' : '#ffffff!') : ink),
     bbox: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity },
     lx: pt.x, ly: pt.y, lp: p0, carry: 0, sx: pt.x, sy: pt.y, sp: p0, raw: [pt], pSum: p, pN: 1,
@@ -1101,9 +1101,9 @@ function ddEmit(st, c, p0, p1, tiltAt, v0 = 0, v1 = 0) {
   const Q = ddPoly(c, 0.5), len = Q[Q.length - 1][2];
   if (st.mode === 'live') {
     flushFirst(st);
-    const tk = k => { const t = tiltAt(k); return liveTiltSize(t && t.alt); }, k0 = tk(0), k1 = tk(1), R = st.size / 2 * Math.max(k0, k1) + 2;
+    const tk = k => { const t = tiltAt(k); return liveTiltSize(t && t.alt); }, k0 = tk(0), k1 = tk(1), R = st.size * (st.hairMotion?1.6:.5) * Math.max(k0, k1) + 2;
     for (const [x, y] of Q) { growBox(st, x, y, R); if (st.sym) for (const m of mirrorPoints(st.sym, x, y, 0)) growBox(st, m.x, m.y, R); }
-    const az = k => { const t = tiltAt(k); return t && t.azF != null ? t.azF : 0; }; LiveWC.curve(c, st.size, p0, p1, az(0), az(1), st.rgb, st.water, st.opacity, st.evT, !!st.tail, k0, k1, st.dyn, v0, v1);
+    const az = k => { const t = tiltAt(k); return t && t.azF != null ? t.azF : 0; }; LiveWC.curve(c, st.size, p0, p1, az(0), az(1), st.rgb, st.water, st.opacity, st.evT, !!st.tail, k0, k1, st.dyn, v0, v1, st.inT);
     return;
   }
   for (const [x, y, l] of Q) { const k = len > 1e-9 ? l / len : 1; st.vEnd = v0 + (v1 - v0) * k; strokeTo(st, x, y, Math.max(0, p0 + (p1 - p0) * k), tiltAt(k)); }
@@ -2792,7 +2792,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.29';
+const APP_VERSION = '0.1.30';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();

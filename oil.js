@@ -124,14 +124,14 @@ void main() {
       float mid=floor(lane/3.)*3.+1.5, far=(lane-mid)/(1.-uOwn.z);
       open=1.-smoothstep(1.3,1.5,abs(far)); lane=mid+clamp(far,-1.49,1.49);
     }
-    float offset=sin(floor(lane)*17.+1.);
+    float offset=sin(floor(lane)*17.+1.)*uHair.z;
     float tip=along+uBend.w*(1.+offset*.42);
-    float phase=fract(lane)-.5+offset*.10*(1.-uHair.y);
+    float phase=(fract(lane)-.5+offset*.29)/(1.+.43*uHair.z*sin(floor(lane)*23.+7.));
     groove=1.-smoothstep((.16+.21*uHair.y)*uOwn.y,(.46+.2*uHair.y)*uOwn.y,abs(phase));
     float shape=1.-smoothstep(.23,.43,abs(tip));
     h*=shape*(1.-smoothstep(.45,.5,abs(lateral)/width))*(.68+.32*groove);
     if(uOwn.y<1.)h*=mix(1.,groove,min(1.,(1.-uOwn.y)*2.));
-    h*=open;
+    h*=open*(1.+.45*uHair.z*sin(floor(lane)*47.+3.));
     rim=smoothstep(.33,.47,abs(lateral)/width);
   }else if(uHair.x>0.){
     // Every bundle presses the same tip. uCell = forward, sideways, radius.
@@ -442,21 +442,22 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     const hair=fx.hair,knife=hair?.shape==='knife',scrape=knife&&!!hair.scrape;
     gl.uniform1f(a.uScrape,scrape?1:0);
     gl.uniform1i(a.uSpectral,fx.spectral?1:0);
-    gl.uniform4f(a.uHair,!hair?0:knife?-1:hair.count,hair?Math.min(hair.clump,hair.rest)/100:0,hair?hair.bend/100:0,hair?hair.spread/100:0);
+    gl.uniform4f(a.uHair,!hair?0:knife?-1:hair.count,hair?Math.min(hair.clump,hair.rest)/100:0,hair?hair.randomness/100:0,hair?hair.spread/100:0);
     gl.uniform3f(a.uOwn,hair&&!knife&&hair.layout==='own'?1:0,hair?HairLab.fill(hair):1,hair?HairLab.gather(hair):0);
     gl.uniform2f(a.uSm, fx.smooth, fx.fiber);
     gl.uniform4f(a.uPaint,fx.m.bristles/50,fx.m.tooth/50,1.4-0.008*fx.m.viscosity,fx.m.gloss === 50 ? 0 : fx.m.gloss+1);
     gl.uniform1f(a.uExchange,fx.exchange); gl.uniform1f(a.uWet,fx.wet); gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
-    for (const d of queue) {
+    for (let d of queue) {
       const b = brushes[d.b || 0]; if (!b) continue;
       if (fx.soft && !fx.radius) fx.radius=ProcGen.liveRadius(d.size,fx.soft);
+      const f=hair?HairLab.advance(b.motion,hair,d.x,d.y,d.size,d.load??d.press,d.time):null;
+      if(f&&!knife)d={...d,x:f.x,y:f.y};
       const prev=b.pathPoint||d, dx=d.x-prev.x, dy=d.y-prev.y, len=Math.hypot(dx,dy);
       b.pathPoint=d;
       let tipAz=d.az;
       if(hair){
         gl.uniform1f(a.uTravel,Math.min(1,len/Math.max(1,d.size*.08)));
-        const f=HairLab.advance(b.motion,hair,d.x,d.y,d.size,d.press);
-        const lag=f.lag/Math.max(1,d.size), rot=(d.flip?-1:1)*((d.rot||0)+HairLab.lean(hair)), held=HairLab.held(hair), aim=rot!==0||held;
+        const lag=0, rot=(d.flip?-1:1)*((d.rot||0)+HairLab.lean(hair)), held=HairLab.held(hair), aim=rot!==0||held;
         tipAz=HairLab.tipAngle(hair,f.ux,f.uy,d.face||0,d.az);
         const own=aim?HairLab.facing(hair,f.ux,f.uy,d.face||0,rot):0, turn=aim?Math.atan2(f.uy,f.ux)-own:0;
         // In the brush's own head the drag runs along the head, so only that share counts.

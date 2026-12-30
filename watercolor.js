@@ -650,9 +650,7 @@ void main() {
     spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set);
     if (studioTip) spec = { ...spec, type:1, stamp:'studio', spaceX:spec.type === 1 ? spec.spaceX : WC_SPECS.round.spaceX };
     held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; const hair=set?.hair?.enabled?set.hair:null;
-    copies=[null,...maps].flatMap(m=>Array.from({length:hair?hair.count:1},(_,index)=>({
-      m,id:++ids,head:true,gen:{...gen},profile:hair,hair:{index}
-    })));
+    copies=[null,...maps].map(m=>({m,id:++ids,head:true,gen:{...gen},profile:hair}));
     return true;
   }
 
@@ -664,15 +662,35 @@ void main() {
   };
   const c01 = v => Math.min(1, Math.max(0, v)), rad = (size, p, R, v) => Math.max(1e-3, size * 0.5 * (R ? DynRange.mul(R.W, v, c01(p)) : 1 - spec.pRadius[0] + spec.pRadius[0] * c01(p) ** spec.pRadius[1])), wet1 = (p, R, v) => R ? DynRange.mul(R.F, v, c01(p)) : p;
   function bundlePath(o,L){
-    const path=o.profile?L.map((q,i)=>HairLab.path({hair:o.hair,head:o.head&&i===0},q,o.profile)):L;
+    const path=o.profile?L.map((q,i)=>{
+      const paths=o.strands.map(hair=>HairLab.path({hair,head:o.head&&i===0},q,o.profile));
+      if(paths.length===1)return paths[0];
+      // Combine subpixel footprints, preserving the centroid and total ink width.
+      const mid=paths[0];
+      for(const other of paths.slice(1)){
+        for(let j=0;j<8;j++)mid.c[j]+=other.c[j];
+        for(const key of ['a','b'])for(let j=0;j<2;j++)mid[key][j]+=other[key][j];
+      }
+      for(let j=0;j<8;j++)mid.c[j]/=paths.length;
+      for(const key of ['a','b'])mid[key][1]/=paths.length;
+      return mid
+    }):L;
     return o.m?path.map(q=>moved(o.m,q)):path
   }
-  function curve(c, size, p0, p1, az0, az1, rgb, wat, flw = 1, at = null, tail = false, k0 = 1, k1 = 1, R = null, v0 = 0, v1 = 0) {
+  function curve(c, size, p0, p1, az0, az1, rgb, wat, flw = 1, at = null, tail = false, k0 = 1, k1 = 1, R = null, v0 = 0, v1 = 0, time = null) {
     if (!ok || !layer) return;
+    if(copies[0]?.profile&&!copies[0].strands){
+      const p=copies[0].profile;
+      const groups=p.layout!=="own"?p.count:Math.min(p.count,32,Math.max(3,Math.floor(size/(p.shape==='split'?6:3))));
+      copies=copies.flatMap(o=>Array.from({length:groups},(_,i)=>{
+        const start=Math.round(p.count*i/groups),end=Math.round(p.count*(i+1)/groups);
+        return {...o,id:++ids,gen:{...o.gen},strands:Array.from({length:end-start},(_,j)=>({index:start+j,seed:o.gen.seed%65536}))}
+      }))
+    }
     if (!pend || at == null || pend.at !== at) { flush(); tickN = Math.max(tickN, clk) + 1; pend = { at, tick: tickN, tail, L: [] }; }
     if (medium.soft) medium.radius=ProcGen.liveRadius(size*medium.dropScale,medium.soft);
     held = null; ink = rgb; water = wat ?? 1; flow = flw; wet = true;
-    pend.L.push({ c, a: [rad(size * k0, p0, R, v0) * 2, wet1(p0, R, v0) * k0, 0, az0], b: [rad(size * k1, p1, R, v1) * 2, wet1(p1, R, v1) * k1, 0, az0 + Math.atan2(Math.sin(az1 - az0), Math.cos(az1 - az0))] });
+    pend.L.push({ c, time, load:[p0,p1], a: [rad(size * k0, p0, R, v0) * 2, wet1(p0, R, v0) * k0, 0, az0], b: [rad(size * k1, p1, R, v1) * 2, wet1(p1, R, v1) * k1, 0, az0 + Math.atan2(Math.sin(az1 - az0), Math.cos(az1 - az0))] });
   }
 
   function flush() {
