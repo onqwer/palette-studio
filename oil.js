@@ -74,7 +74,7 @@ uniform vec4 uBend;
 uniform int uSpectral;
 uniform sampler2D uFg, uHt, uPick, uLoad, uBase, uTip, uFib;
 uniform ivec2 uO, uDoc; uniform vec2 uC, uSm, uTangent, uCenter; uniform vec3 uRot;   // uRot = 회전 cos·sin, 뒤집기
-uniform float uS, uPress, uSplit, uTilt, uAlt, uAz, uBrush, uThick; uniform int uLock; uniform vec4 uPaint; uniform float uExchange; uniform float uWet, uTaint; uniform int uLaid; uniform float uScrape, uDepth; uniform vec4 uReach; uniform vec3 uBlade, uGrain; uniform float uWay; uniform sampler2D uUnder, uRaw;
+uniform float uS, uPress, uSplit, uTilt, uAlt, uAz, uBrush, uThick; uniform int uLock; uniform vec4 uPaint; uniform float uExchange; uniform float uWet, uTaint; uniform int uLaid; uniform float uCover; uniform float uScrape, uDepth; uniform vec4 uReach; uniform vec3 uBlade, uGrain; uniform float uWay; uniform sampler2D uUnder, uRaw;
 layout(location=0) out vec4 oC; layout(location=1) out vec4 oH;` + MIXF + `
 vec2 tipAt(vec2 p) {
   float e = 1.570796 - uAlt;
@@ -277,6 +277,19 @@ void main() {
         oC.rgb=mix(oC.rgb,coat,h*.5);
       }
     }
+  }else if(uCover>0.){
+    // Standard brushes hide older paint as well. The amount follows what the same touch would
+    // lay on bare canvas, so a grainy or thin stroke keeps its grain over thick paint.
+    vec4 old=texelFetch(uRaw,d,0);
+    float bare=tooth*ridge, laid=sat(uThick*res*(max(0.,.125+.10*bare)-T+.26*bare));
+    if(old.a>0. && ink.a>0. && laid>0.){
+      float hide=uCover*(1.-exp(-14.*uThick*res*mix(.3,1.7,clamp((1.4-uPaint.z)/.8,0.,1.))));
+      vec3 veil=mix(old.rgb,ink.rgb,hide);
+      vec3 blend=uSpectral>0?spectral_mix(clamp(old.rgb,0.,1.),clamp(ink.rgb,0.,1.),hide):mixRGB(old.rgb,ink.rgb,hide);
+      // Strength tuned by eye.
+      vec3 coat=mix(veil,blend,uExchange);
+      if(distance(coat,ink.rgb)<distance(oC.rgb,ink.rgb))oC.rgb=mix(oC.rgb,coat,h*sat(laid*12.));
+    }
   }
   oH.r = clamp(mix(cA, tgt, speed), 0.0, 1.0);
   if (dep > 0.0 && ink.a > 0.0) oH.g = uPaint.w;
@@ -292,7 +305,7 @@ void main() {
   // 통(L.z)이 덜 찬 붓은 캔버스의 물감이 통부터 채운다: 마른 붓은 빈 통으로 시작한다. 가득 찬 뒤에는 '묻어 온 물감'이 바뀐다 (셰이더 124 의 두 갈래)
   // The scraping blade drains, so the colour it just took becomes its load.
   if (uDrain < 1.0 && L.z < 1.0 && L.x > 0.0) B = vec4(mixRGB(B.rgb, K.rgb, sat(L.x)), max(B.a, K.a));
-  // A bristle head keeps its own paint however little it holds; canvas paint only clings to it.
+  // A loaded brush keeps its own paint however little it holds; canvas paint only clings to it.
   if (L.z < 1.0 && uOwnPaint == 0) {
     if (w > 1e-4 && ac > 1e-4) { float dn = w * dens(ac), D = dens(B.a) * L.z + dn; B = q8(mixRGB(B.rgb, F.rgb, dn / (D + 1e-6)), 1.0 - exp2(-1.442695 * D / (L.z + w + 1e-6))); L.z += w; }
     L.xy = vec2(0.0);
@@ -430,7 +443,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       const f = Math.fround(opt.flow), mix = ([a, b]) => (1 - f) * a + f * b;
       const m = medium(opt.medium), wet = wetness(l);
       fx = { m, size:opt.size||SIZE, hair:opt.hair?.enabled?opt.hair:null, spectral:!!opt.spectral, strength:opt.material?.strength??100, soft:opt.material?.soft||0, radius:ProcGen.liveRadius(opt.size||0,opt.material?.soft||0), hasFinish:!!o?.gloss, kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f * Math.max(1,m.load/50), coat: 1-Math.min(1,Math.max(0,m.transparency/100)), exchange: wet*opt.mix, wet, pickup: wet*(m.pickup/100)**3, smooth: smoothness(mix(sp.smooth),m.bristles), thick: mix(sp.thick)*m.thickness/50, col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
-      const tag = [m.load, opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
+      const tag = [opt.brush, m.load, opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
       while (brushes.length > opt.count) freeBrush(brushes.pop()); while (brushes.length < opt.count) brushes.push(newBrush());
       if (keep) brushes.forEach(keepBrush);
       restart(); done(); return !gl.isContextLost();
@@ -442,7 +455,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     queue = []; if (!alive() || !layer) return;
     gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.bindVertexArray(vao); gl.bindFramebuffer(gl.FRAMEBUFFER, fb.cur); gl.viewport(0, 0, W, H);
     const u = use(pr.start); bind(0, T.org, u.uOrg); bind(1, fx.has ? T.sc : T.org, u.uSc); bind(2, fx.has ? T.sh : T.org, u.uSh); gl.uniform2i(u.uDoc, W, H); bind(3,fx.hasFinish ? T.finish : T.org,u.uFinish); gl.uniform1i(u.uHasFinish,fx.hasFinish ? 1 : 0); gl.uniform1i(u.uHas, fx.has ? 1 : 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
-    if(fx.hair){ // colour before the stroke, without its lighting
+    { // colour before the stroke, without its lighting
       T.raw ||= image(W,H);
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fb.fg); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,T.raw); gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,W,H);
     }
@@ -464,13 +477,15 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
     const hair=fx.hair,knife=hair?.shape==='knife',scrape=knife&&!!hair.scrape;
     // Without paint of its own (dry mode) a bristle brush only moves what is on the canvas.
     const laid=!!hair&&!knife&&!fx.dry;
+    // Any loaded brush but the knife keeps its own colour; canvas paint only tints it.
+    const own=!knife&&!fx.dry;
     gl.uniform1f(a.uScrape,scrape?1:0);
     gl.uniform1i(a.uSpectral,fx.spectral?1:0);
     gl.uniform4f(a.uHair,!hair?0:knife?-1:HairLab.lanes(hair,fx.size),hair?Math.min(hair.clump,hair.rest)/100:0,hair?hair.randomness/100:0,hair?hair.spread/100:0);
     gl.uniform3f(a.uOwn,hair&&!knife&&hair.layout==='own'?1:0,hair?HairLab.fill(hair):1,hair?HairLab.gather(hair):0);
     gl.uniform2f(a.uSm, fx.smooth, fx.fiber);
     gl.uniform4f(a.uPaint,fx.m.bristles/50,fx.m.tooth/50,1.4-0.008*fx.m.viscosity,fx.m.gloss === 50 ? 0 : fx.m.gloss+1);
-    gl.uniform1f(a.uExchange,fx.exchange); gl.uniform1f(a.uWet,fx.wet); gl.uniform1f(a.uTaint,laid?(fx.m.pickup/100)**1.7:1); gl.uniform1i(a.uLaid,laid?1:0); gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
+    gl.uniform1f(a.uExchange,fx.exchange); gl.uniform1f(a.uWet,fx.wet); gl.uniform1f(a.uTaint,own?(fx.m.pickup/100)**(hair?1.7:1):1); gl.uniform1i(a.uLaid,laid?1:0); gl.uniform1f(a.uCover,!hair&&!fx.dry?(fx.kind==='filbert'?1:.8):0); gl.uniform1f(a.uThick, fx.thick); gl.uniform1f(a.uSplit, sp.split); gl.uniform1f(a.uTilt, sp.tilt);
     for (let d of queue) {
       const b = brushes[d.b || 0]; if (!b) continue;
       if (fx.soft && !fx.radius) fx.radius=ProcGen.liveRadius(d.size,fx.soft);
@@ -480,6 +495,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       b.pathPoint=d;
       let tipAz=d.az;
       if(hair){
+        gl.useProgram(pr.stamp.p); // the pick-up pass below leaves its own program active
         gl.uniform1f(a.uTravel,Math.min(1,len/Math.max(1,d.size*.08)));
         const lag=0, rot=(d.flip?-1:1)*((d.rot||0)+HairLab.lean(hair)), held=HairLab.held(hair), aim=rot!==0||held;
         tipAz=HairLab.tipAngle(hair,f.ux,f.uy,d.face||0,d.az);
@@ -498,7 +514,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       const ox = Math.floor(X - d.size / 2), oy = Math.floor(Y - d.size / 2), x0 = Math.max(0, ox), y0 = Math.max(0, oy), x1 = Math.min(W, ox + S, Math.ceil(X + d.size / 2)), y1 = Math.min(H, oy + S, Math.ceil(Y + d.size / 2)), w = x1 - x0, h = y1 - y0;
       if (w > 0 && h > 0) {
         gl.useProgram(pr.stamp.p); gl.bindFramebuffer(gl.FRAMEBUFFER, cell.f[0]); gl.viewport(0, 0, S, S); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w, h);
-        bind(0, T.fg, a.uFg); bind(1, T.ht, a.uHt); bind(2, b.p[b.i], a.uPick); bind(3, b.l[b.i], a.uLoad); bind(6, b.c[b.i], a.uBase); bind(4, tips[fx.kind], a.uTip); bind(5, fiber, a.uFib); bind(7,T.org,a.uUnder); bind(8,hair?T.raw:T.org,a.uRaw);
+        bind(0, T.fg, a.uFg); bind(1, T.ht, a.uHt); bind(2, b.p[b.i], a.uPick); bind(3, b.l[b.i], a.uLoad); bind(6, b.c[b.i], a.uBase); bind(4, tips[fx.kind], a.uTip); bind(5, fiber, a.uFib); bind(7,T.org,a.uUnder); bind(8,T.raw,a.uRaw);
         const th = (d.flip ? 0 : Math.PI) - tipAz - (d.flip ? -1 : 1) * (d.rot || 0);
 
         gl.uniform2f(a.uCenter,d.x,d.y); gl.uniform2f(a.uTangent,len?dx/len:0,len?dy/len:0); gl.uniform2i(a.uO, x0, y0); gl.uniform2f(a.uC, X, Y); gl.uniform1f(a.uS, d.size); gl.uniform1f(a.uPress, d.press); gl.uniform1f(a.uDepth, scrape?dig(d.force):0); gl.uniform1f(a.uAlt, d.alt); gl.uniform1f(a.uAz, d.ax ?? d.az);
@@ -520,7 +536,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       // A scraping knife picks up more, in finer steps, and lets go of it slowly.
       if (++b.n < (scrape ? 4 : N)) continue; b.n = 0;
       gl.useProgram(pr.pick.p); gl.bindFramebuffer(gl.FRAMEBUFFER, b.f[1 - b.i]); gl.viewport(0, 0, P, P); bind(0, knife?T.raw:T.org, c.uFg); bind(1, T.ht, c.uHt); bind(2, b.p[b.i], c.uPick); bind(3, b.l[b.i], c.uLoad); bind(4, b.c[b.i], c.uBase);
-      gl.uniform2f(c.uC, X, Y); gl.uniform1f(c.uS, d.size); gl.uniform1f(c.uPress, d.press); gl.uniform1f(c.uRate, scrape?Math.max(.3*fx.wet,fx.pickup):fx.pickup); gl.uniform1i(c.uOwnPaint,laid?1:0); gl.uniform1f(c.uFade, scrape?.96:Math.fround(.9)); gl.uniform1f(c.uDrain, scrape?.96:1); gl.uniform1f(c.uRunout, sp.runout); gl.uniform1f(c.uConsume,fx.m.consumption/100);
+      gl.uniform2f(c.uC, X, Y); gl.uniform1f(c.uS, d.size); gl.uniform1f(c.uPress, d.press); gl.uniform1f(c.uRate, scrape?Math.max(.3*fx.wet,fx.pickup):fx.pickup); gl.uniform1i(c.uOwnPaint,own?1:0); gl.uniform1f(c.uFade, scrape?.96:Math.fround(.9)); gl.uniform1f(c.uDrain, scrape?.96:1); gl.uniform1f(c.uRunout, sp.runout); gl.uniform1f(c.uConsume,fx.m.consumption/100);
       gl.drawArrays(gl.TRIANGLES, 0, 3); b.i = 1 - b.i;
     }
     queue = []; fresh = false;

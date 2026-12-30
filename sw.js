@@ -1,6 +1,6 @@
 
 
-const VERSION = 'palette-studio-v0.1.34';
+const VERSION = 'palette-studio-v0.1.35';
 const SHELL = [
   'assets/studio/prev/phys-oil-filbert.png',
   'assets/studio/prev/phys-oil-flat.png',
@@ -93,30 +93,56 @@ const SHELL = [
   ...['flower','banner','comic','flourish','circle','square','polygon3','polygon4','polygon5','polygon6','polygon7','polygon8'].map(n => 'assets/studio/shapes/shape.' + n + '.svg'),
   ...['canvas_paper0','canvas_paper1','canvas_paper2','canvas_paper3','canvas_paper0_fiber012','canvas_paper1_fiber012','canvas_paper2_fiber012','canvas_fiber0','canvas_fiber1','canvas_fiber2','fiber','canvas_disp_fabric','watercolor_texture_264dpi_512x512','mat-iris-canvas-1','mat_gem_seamless','mat_gem_1','mat_gem_2','mat_gem_4','mat_gem_5'].map(n => 'assets/studio/paper/' + n + '.png')];
 const WAIT = 4000;
+const PREFIX = 'palette-studio-v', OWN = VERSION.slice(PREFIX.length);
 let quiet = 0;
 
+// 설치는 모든 파일을 이 판의 ?v= 주소로 받는다. 브라우저 HTTP 캐시와 CDN의 옛 사본을 건너뛰고, 한 캐시에는 한 판의 파일만 담긴다.
+const tag = path => path + '?v=' + OWN;
+const older = (a, b) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d < 0; }
+  return false;
+};
+// 판 이름의 캐시가 이미 있을 때만 연다(caches.open은 없는 캐시를 새로 만든다). 주소가 같으면 정확히 찾고, 다른 매개변수가 붙었을 때만 ?를 무시한다.
+const kept = async (v, req) => {
+  if (!(await caches.has(PREFIX + v))) return undefined;
+  const c = await caches.open(PREFIX + v);
+  return (await c.match(req)) || c.match(req, { ignoreSearch: true });
+};
+const own = req => caches.open(VERSION).then(c => c.match(req, { ignoreSearch: true }));
+
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(path => new Request(path, {cache:'reload'})))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(path => new Request(tag(path), {cache:'reload'})))).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(ks => Promise.all(ks.filter(k => k.startsWith('palette-studio-v') && k !== VERSION).map(k => caches.delete(k))))
+    .then(ks => Promise.all(ks.filter(k => k.startsWith(PREFIX) && k !== VERSION).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', e => {
-  const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin) return;
+  const req = e.request, u = new URL(req.url);
+  if (req.method !== 'GET' || u.origin !== location.origin) return;
   const shell = SHELL.some(p => u.pathname.endsWith(p.replace('./', '/')) || u.pathname.endsWith('/' + p));
-  const saved = async () => {
-    const cache = await caches.open(VERSION);
-    return cache.match(e.request, { ignoreSearch: !u.searchParams.has('v') });
-  };
-  const net = fetch(e.request, { cache: 'no-cache' }).then(r => {
+  const v = u.searchParams.get('v'), page = req.mode === 'navigate';
+
+  // ?v=가 붙은 파일은 그 판의 캐시에서 바로 준다. 망을 기다리지 않고, 다른 판의 캐시로 대신하지도 않는다.
+  // 그 판의 캐시가 없을 때(새 index.html을 망에서 받은 직후)만 망으로 가고, 받은 것은 어느 캐시에도 넣지 않는다.
+  if (shell && !page && v && /^[\d.]+$/.test(v)) {
+    e.respondWith(kept(v, req).then(r => r || fetch(req, { cache: 'no-cache' })));
+    return;
+  }
+
+  // 화면(index.html)과 ?v= 없는 파일: 망을 먼저 보고 4초 뒤에는 이 판의 캐시로 넘어간다. 망에서 받은 것은 캐시에 넣지 않는다.
+  // 망의 index.html이 이 판보다 옛 판이면(CDN에 남은 사본) 이 판의 index.html을 준다. 옛 판의 파일은 더는 어디에도 없기 때문이다.
+  const net = fetch(req, { cache: 'no-cache' }).then(async r => {
     quiet = 0;
-    if (r.ok && shell) { const cp = r.clone(); caches.open(VERSION).then(c => c.put(e.request, cp)); }
+    if (page && shell && r.ok) {
+      const m = (await r.clone().text()).match(/\?v=([\d.]+)/);
+      if (m && older(m[1], OWN)) return (await own(req)) || r;
+    }
     return r;
   });
-  const late = new Promise(res => { if (shell && !u.searchParams.has('v')) setTimeout(() => saved().then(r => { if (r) { quiet = Date.now() + 30000; res(r); } }), Date.now() < quiet ? 0 : WAIT); });
+  const late = new Promise(res => { if (shell) setTimeout(() => own(req).then(r => { if (r) { quiet = Date.now() + 30000; res(r); } }), Date.now() < quiet ? 0 : WAIT); });
 
-  e.respondWith(Promise.race([net, late]).catch(() => caches.open(VERSION).then(async c => (await c.match(e.request,{ignoreSearch:true})) || (e.request.mode === 'navigate' ? await c.match('index.html') : Response.error()))));
+  e.respondWith(Promise.race([net, late]).catch(() => caches.open(VERSION).then(async c => (await c.match(req, {ignoreSearch:true})) || (page ? await c.match('index.html', {ignoreSearch:true}) : Response.error()))));
 });

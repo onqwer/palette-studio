@@ -36,6 +36,7 @@ const BrushLib = (() => {
     for (const k of ['category', 'order', 'src', '_loading', 'ink']) delete c[k];
     if (color && !b.rib) c.ink = settings.color; if (b.vec) c.eraser = toolKey() === 'vecEraser';
     const r = await put(c), n = keepOrig(await BrushIO.fromRecord(r)); if (n.atelier) { n._loaded = true; BrushIO.keepFile(n); applyAtelierLook(n); } else if (!n.vec) BrushShelf.restore(n);
+    if (settings.hair?.[b.id]) { settings.hair[n.id] = JSON.parse(JSON.stringify(settings.hair[b.id])); saveSettings(); }
     BRUSHES.push(applyBrushValues(n)); return n;
   }
   async function update(b) { Object.assign(b, now(b)); await put(b); forget(b); applyBrushValues(keepOrig(b)); applyBrushDefaults(b); refresh(); toast('브러시를 업데이트했어요'); }
@@ -44,7 +45,7 @@ const BrushLib = (() => {
   async function remove(b) {
     if (!confirm(`'${brushName(b)}' 브러시를 라이브러리에서 삭제할까요?`)) return;
     BRUSHES.splice(BRUSHES.indexOf(b), 1); await idbS('brushes', 'readwrite', st => st.delete(b.id));
-    for (const m of [settings.brushMem || {}, brushOverrides, settings.oilSet || {}, settings.vecSet || {}]) for (const k of Object.keys(m)) if (k === b.id || k.endsWith('|' + b.id)) delete m[k];
+    for (const m of [settings.brushMem || {}, brushOverrides, settings.oilSet || {}, settings.vecSet || {}, settings.hair || {}]) for (const k of Object.keys(m)) if (k === b.id || k.endsWith('|' + b.id)) delete m[k];
     for (const k of ['fav', 'hide']) brushMeta[k] = brushMeta[k].filter(i => i !== b.id); delete brushMeta.name[b.id]; store.save('brushMeta', brushMeta); store.save('brushes', brushOverrides);
     for (const [id, t] of Object.entries(settings.tools)) if (t.brushId === b.id) { t.brushId = id === 'live' ? 'wc-soft' : id === 'vector' || id === 'vecEraser' ? 'vec:basicRound' : starterBrush(id); applyBrushDefaults(brushById(t.brushId), id); }
     refresh();

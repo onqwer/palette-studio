@@ -257,6 +257,9 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 
   }
   float a = a0 + add;
   float fraction=clamp(add/(a+1e-6),0.,1.);
+  // Weigh the new colour as a coat lying on the old paint, so the later stroke reads as the upper one.
+  float coat=clamp(add/(1.-.5*a0),0.,1.);
+  fraction=mix(fraction,max(fraction,coat/(coat+a0*(1.-coat)+1e-6)),.6); // .6 tuned by eye: mixing stays visible
   vec3 color=pigment(b,I.rgb,fraction);
   if(uSpectral>0 && fraction>0.001 && fraction<0.999 && dot(b-I.rgb,b-I.rgb)>.0004)
     color=spectral_mix(clamp(b,0.,1.),clamp(I.rgb,0.,1.),fraction);
@@ -441,6 +444,11 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy);
   o = max(sampleWater(uA, p + uA0), sampleWater(uB, p + uB0));
 }`;
+  const FS_COVER = HEAD + `uniform sampler2D uW, uM; uniform ivec2 uAt; out vec4 o;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy), q = p + uAt; o = texelFetch(uW, p, 0);
+  if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, textureSize(uM, 0))) && texelFetch(uM, q, 0).r > 0.5) o = vec4(0.0);
+}`;
   const FS_SOAK = HEAD + `uniform sampler2D uW; uniform ivec2 uAt; layout(location=0) out vec4 oV; layout(location=1) out vec4 oR; void main() { vec4 w = texelFetch(uW, ivec2(gl_FragCoord.xy) - uAt, 0); oV = vec4(0.0, 0.0, 100.0, 0.0); oR = vec4(w.z); }`;
   const FS_OUT = HEAD + `uniform sampler2D uC, uOrg, uSel; uniform int uLock, uUse; uniform float uCoat; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = clamp(texelFetch(uC, p, 0), 0.0, 1.0), b = texelFetch(uOrg, p, 0); if (uLock > 0) c.a = b.a; c.rgb *= c.a; b.rgb *= b.a; o = mix(b, c, uCoat * (uUse > 0 ? texelFetch(uSel, p, 0).a : 1.0)); }`;
 
@@ -464,7 +472,7 @@ void main() {
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('실수 버퍼를 지원하지 않아요');
       gl.getExtension('OES_texture_float_linear');
       pr = { stamp: prog(VS_STAMP, FS_STAMP), dist: prog(VS_SEG, FS_DIST), dab: prog(VS_SEG, FS_DAB), fresh: prog(VS_FRESH, FS_FRESH), mark: prog(VS_SEG, FS_MARK), sync: prog(VS_SEG, FS_SYNC), uv: prog(VS_SEG, FS_UV) };
-      for (const [k, s] of Object.entries({ sweep: FS_SWEEP, depo: FS_DEPO, under: FS_UNDER, color: FS_COLOR, water: FS_WATER, time: FS_TIME, stream: FS_STREAM, collide: FS_COLLIDE, out: FS_OUT, keep: FS_KEEP, combine: FS_COMBINE, soak: FS_SOAK })) pr[k] = prog(FULL, s);
+      for (const [k, s] of Object.entries({ sweep: FS_SWEEP, depo: FS_DEPO, under: FS_UNDER, color: FS_COLOR, water: FS_WATER, time: FS_TIME, stream: FS_STREAM, collide: FS_COLLIDE, out: FS_OUT, keep: FS_KEEP, combine: FS_COMBINE, cover: FS_COVER, soak: FS_SOAK })) pr[k] = prog(FULL, s);
       vaoFull = gl.createVertexArray(); quad = gl.createVertexArray(); gl.bindVertexArray(quad);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -561,6 +569,26 @@ void main() {
     finally { done(); if (f) gl.deleteFramebuffer(f); }
     return trackWater({ tex, x, y, w, h, canvas:a.canvas, W:a.W, H:a.H, bytes:w*h*8 });
   }
+  // Oil laid over a wash seals it: the wash must not carry the oil along later.
+  // r = { x, y, w, h }, mask = one byte per pixel of r, above zero where oil went down.
+  // The wash also dries a little way around the oil, or its water would seep back under.
+  function coverWater(k, r, mask, pad = 8) {
+    if (!k?.tex || !ok || gl.isContextLost()) return k;
+    const w = r.w + 2 * pad, h = r.h + 2 * pad, x = r.x - pad, y = r.y - pad;
+    if (x >= k.x + k.w || y >= k.y + k.h || x + w <= k.x || y + h <= k.y) return k;
+    // Widen along rows, then along columns.
+    const row = new Uint8Array(w * h), px = new Uint8Array(w * h * 4);
+    for (let j = 0; j < r.h; j++) for (let i = 0, last = -1e9, o = (j + pad) * w; i < w; i++) { if (i < r.w && mask[j * r.w + i]) last = i; if (i - last <= 2 * pad) row[o + i] = 1; }
+    for (let i = 0; i < w; i++) for (let j = 0, last = -1e9; j < h; j++) { if (j + pad < h && row[(j + pad) * w + i]) last = j + pad; if (j - last <= pad) px[(j * w + i) * 4] = 255; }
+    const m = image(gl.RGBA8, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const tex = image(gl.RGBA16F, k.w, k.h); let f;
+    try {
+      f = fbo([tex]); gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, k.w, k.h);
+      pass(pr.cover, f, { uW: k.tex, uM: m }, u => gl.uniform2i(u.uAt, k.x - x, k.y - y));
+    } catch (err) { gl.deleteTexture(tex); throw err; }
+    finally { done(); if (f) gl.deleteFramebuffer(f); gl.deleteTexture(m); }
+    return trackWater({ ...k, tex, used: false, dryOwner: null, bytes: k.w * k.h * 8 });
+  }
   function trackWater(k) {
     kept.push(k);
     let sum = kept.reduce((s, v) => s + v.bytes, 0);
@@ -590,12 +618,15 @@ void main() {
 
   const tuned = (s, o) => o ? { ...s, spaceX: o.space ?? s.spaceX, scatY: o.scat != null ? o.scat / 2 : s.scatY, jitR: o.jr ?? s.jitR, jitA: o.ja ?? s.jitA, angle: o.angle || 0, head: o.head } : s;
 
-  let swt = null, swTex = null, swKey = null;
-  function useSwatch(s) {
-    swt = s || null; if (!s) return;
+  let swt = null, swTex = null, swKey = null, newC = 'NEWc';
+  function useSwatch(s, joined) {
+    swt = s || null; newC = joined ? 'NEWf' : 'NEWc'; if (!s) return;
     if (swKey !== s.px) { if (swTex) gl.deleteTexture(swTex); swTex = image(gl.RGBA8, s.w, s.h, gl.RGBA, gl.UNSIGNED_BYTE, s.px); swKey = s.px; }
     const add = (k, fmt) => { T[k] = image(fmt, W, H); T.all.push(T[k]); T.f[k] = fbo([T[k]]); T.fbos.push(T.f[k]); };
-    if (spec.type === 1) { if (!T.SWc) { add('SWc', gl.RGBA8); add('NEWc', gl.RGBA8); } gl.disable(gl.SCISSOR_TEST); wipe(T.f.SWc); }
+    if (spec.type === 1) { if (!T.SWc) { add('SWc', gl.RGBA8); add('NEWc', gl.RGBA8); }
+      // Mirrored copies add up in one draw. Eight bits stop at 1 there, and every colour turns white where the copies meet.
+      if (joined && !T.NEWf) add('NEWf', gl.RGBA16F);
+      gl.disable(gl.SCISSOR_TEST); wipe(T.f.SWc); }
     else if (!T.UV) { add('UV', gl.RG16F); T.zb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, T.zb); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, W, H); gl.bindFramebuffer(gl.FRAMEBUFFER, T.f.UV); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, T.zb); }
   }
   // Cache the median and upper relief range once per paper. A flat sheet has no gaps.
@@ -649,7 +680,7 @@ void main() {
     LIFE = Math.round(FREEZE * 60);
     spec = tuned(WC_SPECS[specId] || WC_SPECS.basic, set);
     if (studioTip) spec = { ...spec, type:1, stamp:'studio', spaceX:spec.type === 1 ? spec.spaceX : WC_SPECS.round.spaceX };
-    held = null; useSwatch(swatch); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 }; const hair=set?.hair?.enabled?set.hair:null;
+    held = null; const hair=set?.hair?.enabled?set.hair:null; useSwatch(swatch, maps.length > 0 && !hair); const gen = { d: 0, t: 0, seed: 1 + Math.floor(Math.random() * 2147483645), n: -1 };
     copies=[null,...maps].map(m=>({m,id:++ids,head:true,gen:{...gen},profile:hair}));
     return true;
   }
@@ -658,7 +689,9 @@ void main() {
 
   const moved = ({ c, s, flip, cx, cy }, q) => {
     const k = flip ? -1 : 1, o = []; for (let i = 0; i < 8; i += 2) { const x = q.c[i] - cx, y = q.c[i + 1] - cy; o.push(cx + c * x - k * s * y, cy + s * x + k * c * y); }
-    return { c: o, a: q.a.slice(), b: q.b.slice() };
+    // Turn the pen azimuth with the copy, as mirrorPoints does for the other brushes: t + az, or t - az when mirrored.
+    const t = Math.atan2(s, c), turn = v => flip ? t - v : t + v, a = q.a.slice(), b = q.b.slice(); a[3] = turn(a[3]); b[3] = turn(b[3]);
+    return { c: o, a, b };
   };
   const c01 = v => Math.min(1, Math.max(0, v)), rad = (size, p, R, v) => Math.max(1e-3, size * 0.5 * (R ? DynRange.mul(R.W, v, c01(p)) : 1 - spec.pRadius[0] + spec.pRadius[0] * c01(p) ** spec.pRadius[1])), wet1 = (p, R, v) => R ? DynRange.mul(R.F, v, c01(p)) : p;
   function bundlePath(o,L){
@@ -788,7 +821,7 @@ void main() {
       }
     });
     const time = u => gl.uniform1f(u.uNow, t), step = (k, P, tx, set) => { const f = k === 'TS' ? T.f.S : T.f.X; pass(pr[P], f, tx, u => { time(u); if (set) set(u); }, rects); gl.scissor(...all); pull(f, T[k]); };
-    const SW = swt && spec.type === 1 ? 'SWc' : 'SW', NW = swt && spec.type === 1 ? 'NEWc' : 'NEW';
+    const SW = swt && spec.type === 1 ? 'SWc' : 'SW', NW = swt && spec.type === 1 ? newC : 'NEW';
     if (spec.type === 1) {
       clear(T.f[NW]); const tip = studioTip || stampTex.get(spec.stamp);
       if (tip) batch(pr.stamp, T.f[NW], stamps, gl.FUNC_ADD, u => { [tip, swt ? swTex : tip].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.uniform1i(u.uTip, 0); gl.uniform1i(u.uSwt, 1); gl.uniform1i(u.uSw, swt ? 1 : 0); });
@@ -915,7 +948,7 @@ void main() {
     return { layer, rect, before, after: out };
   }
   return {
-    init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, setWater, waterOf,
+    init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, coverWater, setWater, waterOf,
     begin,
     tuned, get translucent() { return (medium.transparency > 0 || medium.soft > 0); }, get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
   };

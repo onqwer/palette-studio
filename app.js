@@ -98,6 +98,8 @@ function soundSettings(base, raw) {
   for (const k of ['color', 'color2']) if (!hex(out[k])) out[k] = base[k];
   out.recent = out.recent.filter(c => obj(c) ? 'id' in c && Array.isArray(c.d) : typeof c === 'string' && /^#[0-9a-f]{6,8}$/i.test(c));
   if (out.swatch && !(obj(out.swatch) && Array.isArray(out.swatch.d))) out.swatch = null;
+  // Bristle settings are written as settings.hair[brushId][field]; anything else there would throw on the first slider move.
+  if (!obj(out.hair)) delete out.hair; else for (const k of Object.keys(out.hair)) if (!obj(out.hair[k])) delete out.hair[k];
   out.tools = { ...base.tools, ...out.tools };
   for (const [k, t] of Object.entries(out.tools)) {
     const d = base.tools[k]; if (!obj(t) || typeof t.brushId !== 'string') { if (d) out.tools[k] = d; else delete out.tools[k]; continue; }
@@ -906,7 +908,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
     const n = symCount(stroke.sym);
     stroke.oilMedium = Oil.medium(oilSet(b).medium);
     stroke.hairStep = HairLab.stride(HairLab.config(b));
-    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, size:stroke.size, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
+    stroke.oilr = Oil.begin(L, doc.w, doc.h, { brush: b.id, kind: b.oil, size:stroke.size, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
     if (!stroke.oilr) { stroke = null; return toast('유화를 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
   }
   else if (rib) {
@@ -1336,6 +1338,7 @@ function endStroke() {
     const clock = duration && !L.oilDry ? { start:Date.now(),duration } : null;
     L.oilClock = clock;
     e.undo = () => { undo(); L.oilClock=priorClock; Oil.patch(L, w, h, r, res.oil.before); }; e.redo = () => { redo(); L.oilClock=clock; Oil.patch(L, w, h, r, res.oil.after); };
+    coverWash(L, r, before, res, e);
     history.push(e); requestRender(); refreshLayerThumbs(); return;
   }
   if (st.mixr || st.ribr) {
@@ -1357,6 +1360,18 @@ function endStroke() {
   requestRender(); refreshLayerThumbs();
 }
 
+// Oil over a damp wash: the water under it stays put, also after undo, redo and rewetting.
+function coverWash(L, r, before, res, e) {
+  if (typeof LiveWC === 'undefined' || !LiveWC.coverWater) return;
+  const wet = LiveWC.waterOf(L), dried = LiveWC.driedOf(L); if (!wet && !dried) return;
+  try {
+    const a = before.data, b = res.image.data, z0 = res.oil.before?.z, z1 = res.oil.after.z, mask = new Uint8Array(r.w * r.h);
+    for (let i = 0, k = 0; i < mask.length; i++, k += 4) if (a[k] !== b[k] || a[k + 1] !== b[k + 1] || a[k + 2] !== b[k + 2] || a[k + 3] !== b[k + 3] || z1[i] !== (z0 ? z0[i] : 0)) mask[i] = 255;
+    const wet1 = LiveWC.coverWater(wet, r, mask), dried1 = LiveWC.coverWater(dried, r, mask); if (wet1 === wet && dried1 === dried) return;
+    const set = (w, d) => { LiveWC.setWater(L, w); LiveWC.setDried(L, d); }, { undo, redo } = e;
+    set(wet1, dried1); e.undo = () => { undo(); set(wet, dried); }; e.redo = () => { redo(); set(wet1, dried1); };
+  } catch (err) { console.error('수채 물기를 덮지 못했어요', err); }
+}
 const brushBlend = b => b.blendMode || (b.rib && Ribbon.isMarker(b.rib) ? 'pigment' : b.dissolve ? 'dissolve' : b.paintMode === 'Mltp' ? 'multiply' : 'source-over');
 
 function strokeBlend(st) {
@@ -2251,6 +2266,9 @@ function palmReason(size, sp) {
   return null;
 }
 function markContact(id, sp, kind, size) { contacts.set(id, { x: sp.x, y: sp.y, kind, size }); if (settings.showInput) requestRender(); }
+// Up or cancel can go missing (app switch, system gesture). A contact left behind would keep
+// its marker on screen and the slow render path on while the input overlay is shown. No id: all.
+function dropContact(id) { if ((id == null ? contacts.size > 0 && (contacts.clear(), true) : contacts.delete(id)) && settings.showInput) requestRender(); }
 
 function demoteToPalm(id) {
   const t = touches.get(id); if (!t) return;
@@ -2443,6 +2461,8 @@ function pointerEnd(e) {
 }
 view.addEventListener('pointerup', pointerEnd);
 view.addEventListener('pointercancel', pointerEnd);
+view.addEventListener('lostpointercapture', e => dropContact(e.pointerId));
+document.addEventListener('visibilitychange', () => { if (document.hidden) dropContact(); });
 view.addEventListener('contextmenu', e => e.preventDefault());
 
 view.addEventListener('touchstart', e => { e.preventDefault(); readTouchSizes(e); }, { passive: false });
@@ -2792,7 +2812,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.34';
+const APP_VERSION = '0.1.35';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();

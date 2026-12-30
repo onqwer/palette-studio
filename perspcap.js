@@ -447,10 +447,11 @@ else if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGloba
 
 const PerspGrid = typeof document === 'undefined' ? null : (() => {
   let busy = false;
+  const me = document.currentScript?.src || 'perspcap.js';
 
   const run = msg => new Promise(ok => {
     const here = () => { try { ok(PerspCapture.find(msg.px, msg.w, msg.h, msg.far)); } catch (err) { ok({ points: [], error: String(err) }); } };
-    let w; try { w = new Worker('perspcap.js'); } catch { return here(); }
+    let w; try { w = new Worker(me); } catch { return here(); }
     w.onmessage = e => { w.terminate(); ok(e.data); }; w.onerror = () => { w.terminate(); here(); }; w.postMessage(msg);
   });
 
