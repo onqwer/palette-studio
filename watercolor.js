@@ -696,14 +696,19 @@ void main() {
   function flush() {
     if (!pend) return; const { L, tick, tail } = pend, n = L.length; pend = null; lastDep = tick / 60; for(const o of copies)o.gen.n++;
     L.forEach((q, i) => { q.a[2] = tick - 1 + (tail ? 0 : i / n); q.b[2] = tick - 1 + (tail ? 0 : (i + 1) / n); });
-    // Bundles of one brush head touch the paper together, so each mirrored head is painted once.
-    const heads = new Map(), pieceOf = o => { if (!o.profile) return ++piece; if (!heads.has(o.m)) heads.set(o.m, ++piece); return heads.get(o.m); };
+    // One paint step (n) covers the bundles of one brush head, or the mirrored copies of one curve.
+    // Copies keep their own region (k). Heads are not joined: thousands of marks in one draw run slower.
+    const once = new Map(), curves = new Map(), copyNo = new Map(), idOf = key => { if (!once.has(key)) once.set(key, ++piece); return once.get(key); };
+    const tagOf = o => {
+      if (!copyNo.has(o.m)) copyNo.set(o.m, copyNo.size); const copy = copyNo.get(o.m), at = curves.get(o) || 0; curves.set(o, at + 1);
+      return { n: idOf(o.profile ? 'head' + copy : 'curve' + at), k: copy };
+    };
     for (const o of copies) for (const f of WCGen.fit(bundlePath(o,L))) for (const q of WCGen.cut(f)) {
       const c = q.c, ra = q.a[0] / 2, rb = q.b[0] / 2, ta = q.a[2] / 60, tb = q.b[2] / 60, pv = v => Math.max(spec.remapMin, c01(v)), N = WCGen.count(c, 0.5), X = WCGen.ctl(c, 0), Y = WCGen.ctl(c, 1); let x0 = c[0], y0 = c[1];
       if (o.head) { X[0] = X[1]; Y[0] = Y[1]; }
       segs.push({ id: o.id, tick, v: [X[1], Y[1], X[2], Y[2], ra, rb, tb, ta], b: [X[0], Y[0], 2 * ta - tb], e: [X[3], Y[3], 2 * tb - ta] });
 
-      const D = WCGen.dabs(q, spec, o.gen, o.head), dab = spec.type === 1, tag = { t: tick / 60, n: pieceOf(o), v: dab ? [0, 0] : [(X[2] - X[1]) / Math.max(tb - ta, 0.001), (Y[2] - Y[1]) / Math.max(tb - ta, 0.001)] };
+      const D = WCGen.dabs(q, spec, o.gen, o.head), dab = spec.type === 1, tag = { t: tick / 60, ...tagOf(o), v: dab ? [0, 0] : [(X[2] - X[1]) / Math.max(tb - ta, 0.001), (Y[2] - Y[1]) / Math.max(tb - ta, 0.001)] };
       if (dab) for (const [x, y, r, p, z, t] of D) { stamps.push(Object.assign([x, y, r, p, z, tick / 60, 0, 0, 0, 0], tag)); fresh.push(Object.assign([x, y, x, y, r, r, p, p, t, t], tag)); }
       for (let i = 1; i <= N; i++) {
         const k = i / N, h = (i - 1) / N, [x, y] = WCGen.at(c, k), m = (a, b, u) => a + (b - a) * u, r = m(ra, rb, k), e = Math.max(ra, rb) + Math.min(128, Math.max(96, ra, rb)) + 2;
@@ -718,11 +723,13 @@ void main() {
   function lift() { if (!held || !layer) return; const [x, y, size, p, rgb, wat, flw, az, , R] = held; curve(WCGen.tap(x, y).c, size, p, p, az, az, rgb, wat, flw, {}, false, 1, 1, R); }
 
   const area = b => { const x = Math.max(0, Math.floor(b.x0)), y = Math.max(0, Math.floor(b.y0)); return [x, y, Math.min(W, Math.ceil(b.x1)) - x, Math.min(H, Math.ceil(b.y1)) - y]; };
-  function pass(P, f, texs, set) {
+  // rects: draw only there, one after the other; each(uniforms, index) runs before every one.
+  function pass(P, f, texs, set, rects, each) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.useProgram(P.p); let i = 0;
     for (const [k, t] of Object.entries(texs)) { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(P.u[k], i++); }
     if (set) set(P.u);
-    gl.bindVertexArray(vaoFull); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindVertexArray(vaoFull); if (!rects) { gl.drawArrays(gl.TRIANGLES, 0, 3); return; }
+    rects.forEach((r, i) => { gl.scissor(...r); if (each) each(P.u, i); gl.drawArrays(gl.TRIANGLES, 0, 3); });
   }
   function batch(P, f, list, eq, set, w = W, h = H) {
     if (!list.length) return; const d = new Float32Array(list.length * 10); list.forEach((v, i) => d.set(v, i * 10));
@@ -750,39 +757,51 @@ void main() {
   }
 
   function parts(t, many) {
-    const F = fresh, byPiece = new Map(); for (const v of stamps) { const l = byPiece.get(v.n); if (l) l.push(v); else byPiece.set(v.n, [v]); }
-    for (let i = 0, j; i < F.length; i = j) { for (j = i + 1; j < F.length && F[j].n === F[i].n;) j++; fresh = F.slice(i, j); stamps = byPiece.get(F[i].n) || []; paintPart(t, many); }
+    const steps = new Map(), marks = new Map();
+    for (const [list, to] of [[fresh, steps], [stamps, marks]]) for (const v of list) { const l = to.get(v.n); if (l) l.push(v); else to.set(v.n, [v]); }
+    for (const [n, list] of steps) { fresh = list; stamps = marks.get(n) || []; paintPart(t, many); }
+  }
+  // Two regions become one when that leaves fewer pixels to draw than drawing the overlap twice.
+  function joinRects(list) {
+    const L = list.slice(), size = r => r[2] * r[3];
+    for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+      const a = L[i], b = L[j], x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), u = [x, y, Math.max(a[0] + a[2], b[0] + b[2]) - x, Math.max(a[1] + a[3], b[1] + b[3]) - y];
+      if (size(u) <= size(a) + size(b)) { L[i] = u; L.splice(j, 1); i = -1; break; }
+    }
+    return L;
   }
   function paintPart(t, many) {
     if (!fresh.length) return;
-    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
-    for (const v of fresh) { const m = Math.max(v[4], v[5]) * 2.1 + 130; b.x0 = Math.min(b.x0, v[0] - m, v[2] - m); b.x1 = Math.max(b.x1, v[0] + m, v[2] + m); b.y0 = Math.min(b.y0, v[1] - m, v[3] - m); b.y1 = Math.max(b.y1, v[1] + m, v[3] + m); }
-    const q = area(b), vel = fresh[0].v; if (q[2] <= 0 || q[3] <= 0) { fresh = []; stamps = []; return; }
-    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
+    const own = new Map();
+    for (const v of fresh) { let b = own.get(v.k); if (!b) own.set(v.k, b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, vel: v.v }); const m = Math.max(v[4], v[5]) * 2.1 + 130; b.x0 = Math.min(b.x0, v[0] - m, v[2] - m); b.x1 = Math.max(b.x1, v[0] + m, v[2] + m); b.y0 = Math.min(b.y0, v[1] - m, v[3] - m); b.y1 = Math.max(b.y1, v[1] + m, v[3] + m); }
+    const heads = [...own.values()].map(b => ({ q: area(b), vel: b.vel })).filter(h => h.q[2] > 0 && h.q[3] > 0); if (!heads.length) { fresh = []; stamps = []; return; }
+    const rects = joinRects(heads.map(h => h.q)), all = area({ x0: Math.min(...rects.map(r => r[0])), y0: Math.min(...rects.map(r => r[1])), x1: Math.max(...rects.map(r => r[0] + r[2])), y1: Math.max(...rects.map(r => r[1] + r[3])) });
+    const clear = (f, v) => { for (const r of rects) { gl.scissor(...r); wipe(f, v); } gl.scissor(...all); };
+    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST);
 
-    const pull = (f, t) => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, t); gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, q[0], q[1], q[0], q[1], q[2], q[3]); };
-    wipe(T.f.DI, [1e3, 0, 1e3, 0]); batch(spec.type === 1 ? pr.dab : pr.dist, T.f.DI, fresh, spec.type === 1 ? null : gl.MIN, u => {
+    const pull = (f, t) => { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f); gl.readBuffer(gl.COLOR_ATTACHMENT0); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, t); for (const q of rects) gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, q[0], q[1], q[0], q[1], q[2], q[3]); };
+    clear(T.f.DI, [1e3, 0, 1e3, 0]); batch(spec.type === 1 ? pr.dab : pr.dist, T.f.DI, fresh, spec.type === 1 ? null : gl.MIN, u => {
       gl.uniform1f(u.uNow,t);
       if(spec.type!==1){
         gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,studioPaper||paperTex);
         gl.uniform1i(u.uSheet,0);gl.uniform1f(u.uWetLoad,water);
       }
     });
-    const time = u => gl.uniform1f(u.uNow, t), step = (k, P, tx, set) => { const f = k === 'TS' ? T.f.S : T.f.X; pass(pr[P], f, tx, u => { time(u); if (set) set(u); }); pull(f, T[k]); };
+    const time = u => gl.uniform1f(u.uNow, t), step = (k, P, tx, set) => { const f = k === 'TS' ? T.f.S : T.f.X; pass(pr[P], f, tx, u => { time(u); if (set) set(u); }, rects); gl.scissor(...all); pull(f, T[k]); };
     const SW = swt && spec.type === 1 ? 'SWc' : 'SW', NW = swt && spec.type === 1 ? 'NEWc' : 'NEW';
     if (spec.type === 1) {
-      wipe(T.f[NW]); const tip = studioTip || stampTex.get(spec.stamp);
+      clear(T.f[NW]); const tip = studioTip || stampTex.get(spec.stamp);
       if (tip) batch(pr.stamp, T.f[NW], stamps, gl.FUNC_ADD, u => { [tip, swt ? swTex : tip].forEach((t, i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); }); gl.uniform1i(u.uTip, 0); gl.uniform1i(u.uSwt, 1); gl.uniform1i(u.uSw, swt ? 1 : 0); });
       step(SW, 'sweep', { uOld: T[SW], uNew: T[NW], uTS: T.TS, uDist: T.DI }, u => { gl.uniform1f(u.uMany, many); gl.uniform1i(u.uSw, swt ? 1 : 0); });
     } else if (swt) {
-      wipe(T.f.UV); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.clearBufferfv(gl.DEPTH, 0, [1]);
+      clear(T.f.UV); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.clearBufferfv(gl.DEPTH, 0, [1]);
       batch(pr.uv, T.f.UV, fresh.map(v => { const c = v.slice(0, 10); c[6] = v.z[0]; c[7] = v.z[1]; return c; }), null); gl.disable(gl.DEPTH_TEST);
     }
     step('D1', 'depo', { uOld: T.D1, uSweep: T[SW], uDist: T.DI, uTS: T.TS }, u => { gl.uniform1f(u.uFlow, flow); gl.uniform1f(u.uInkA, ink[3] ?? 1); gl.uniform2f(u.uPA, ...spec.pAlpha); gl.uniform1i(u.uType, spec.type); });
     step('D4', 'under', { uOld: T.D4, uC: cur('C'), uTS: T.TS, uDist: T.DI, uMix: mixTex });
-    align(); if (stale) { flipAll(); stale = false; } const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
-    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform1i(u.uSpectral,medium.spectral?1:0); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); });
-    pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex, uTS:T.TS, uSweep:T[SW] }, u => { time(u); gl.uniform1i(u.uType,spec.type); gl.uniform1f(u.uBloom,medium.backrun); gl.uniform1f(u.uWater, water); gl.uniform2f(u.uVel, ...vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
+    align(); if (stale) { flipAll(); stale = false; } const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST);
+    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform1i(u.uSpectral,medium.spectral?1:0); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); }, rects);
+    pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex, uTS:T.TS, uSweep:T[SW] }, u => { time(u); gl.uniform1i(u.uType,spec.type); gl.uniform1f(u.uBloom,medium.backrun); gl.uniform1f(u.uWater, water); }, heads.map(h => h.q), (u, i) => { gl.uniform2f(u.uVel, ...heads[i].vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
     step('TS', 'time', { uTS: T.TS, uD1: T.D1, uDist: T.DI });
     gl.disable(gl.SCISSOR_TEST); batch(pr.mark, T.f.F, fresh, gl.MAX, u => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.D1); gl.uniform1i(u.uD1, 0); }, T.fw, T.fh);
     gl.disable(gl.SCISSOR_TEST); fresh = []; stamps = []; shown = false;
