@@ -696,12 +696,14 @@ void main() {
   function flush() {
     if (!pend) return; const { L, tick, tail } = pend, n = L.length; pend = null; lastDep = tick / 60; for(const o of copies)o.gen.n++;
     L.forEach((q, i) => { q.a[2] = tick - 1 + (tail ? 0 : i / n); q.b[2] = tick - 1 + (tail ? 0 : (i + 1) / n); });
+    // Bundles of one brush head touch the paper together, so each mirrored head is painted once.
+    const heads = new Map(), pieceOf = o => { if (!o.profile) return ++piece; if (!heads.has(o.m)) heads.set(o.m, ++piece); return heads.get(o.m); };
     for (const o of copies) for (const f of WCGen.fit(bundlePath(o,L))) for (const q of WCGen.cut(f)) {
       const c = q.c, ra = q.a[0] / 2, rb = q.b[0] / 2, ta = q.a[2] / 60, tb = q.b[2] / 60, pv = v => Math.max(spec.remapMin, c01(v)), N = WCGen.count(c, 0.5), X = WCGen.ctl(c, 0), Y = WCGen.ctl(c, 1); let x0 = c[0], y0 = c[1];
       if (o.head) { X[0] = X[1]; Y[0] = Y[1]; }
       segs.push({ id: o.id, tick, v: [X[1], Y[1], X[2], Y[2], ra, rb, tb, ta], b: [X[0], Y[0], 2 * ta - tb], e: [X[3], Y[3], 2 * tb - ta] });
 
-      const D = WCGen.dabs(q, spec, o.gen, o.head), dab = spec.type === 1, tag = { t: tick / 60, n: ++piece, v: dab ? [0, 0] : [(X[2] - X[1]) / Math.max(tb - ta, 0.001), (Y[2] - Y[1]) / Math.max(tb - ta, 0.001)] };
+      const D = WCGen.dabs(q, spec, o.gen, o.head), dab = spec.type === 1, tag = { t: tick / 60, n: pieceOf(o), v: dab ? [0, 0] : [(X[2] - X[1]) / Math.max(tb - ta, 0.001), (Y[2] - Y[1]) / Math.max(tb - ta, 0.001)] };
       if (dab) for (const [x, y, r, p, z, t] of D) { stamps.push(Object.assign([x, y, r, p, z, tick / 60, 0, 0, 0, 0], tag)); fresh.push(Object.assign([x, y, x, y, r, r, p, p, t, t], tag)); }
       for (let i = 1; i <= N; i++) {
         const k = i / N, h = (i - 1) / N, [x, y] = WCGen.at(c, k), m = (a, b, u) => a + (b - a) * u, r = m(ra, rb, k), e = Math.max(ra, rb) + Math.min(128, Math.max(96, ra, rb)) + 2;
@@ -748,7 +750,8 @@ void main() {
   }
 
   function parts(t, many) {
-    const F = fresh, S = stamps; for (let i = 0, j; i < F.length; i = j) { for (j = i + 1; j < F.length && F[j].n === F[i].n;) j++; fresh = F.slice(i, j); stamps = S.filter(v => v.n === F[i].n); paintPart(t, many); }
+    const F = fresh, byPiece = new Map(); for (const v of stamps) { const l = byPiece.get(v.n); if (l) l.push(v); else byPiece.set(v.n, [v]); }
+    for (let i = 0, j; i < F.length; i = j) { for (j = i + 1; j < F.length && F[j].n === F[i].n;) j++; fresh = F.slice(i, j); stamps = byPiece.get(F[i].n) || []; paintPart(t, many); }
   }
   function paintPart(t, many) {
     if (!fresh.length) return;

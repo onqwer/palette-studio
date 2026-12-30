@@ -65,3 +65,11 @@ test('ignore hidden legacy motion options but keep other overrides',()=>{
  }
  settings.hair={};
 });
+
+test('Small oil heads merge lanes too thin to draw',()=>{
+ const p={...lab.config({id:'x'}),layout:'own',count:64};
+ assert.equal(lab.lanes(p,70),16);
+ assert.equal(lab.lanes(p,400),64);
+ assert.equal(lab.lanes({...p,count:9},150),9);
+ assert.equal(lab.lanes({...p,layout:'round'},70),64);
+});

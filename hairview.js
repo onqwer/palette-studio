@@ -178,7 +178,7 @@ const HairView=(()=>{
  function oilState(b,p,info,flow,weave){
   const s=Oil.SPECS[b.oil],m=Oil.medium(oilSet(b).medium),mix=([a,c])=>(1-flow)*a+flow*c;
   const grain=oilSet(b).fiber===false?0:m.tooth/50;
-  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:p.count,variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:Oil.smoothness(mix(s.smooth),m.bristles),grain:Math.max(0,m.bristles/50-1),
+  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:HairLab.lanes(p,STROKE),variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:Oil.smoothness(mix(s.smooth),m.bristles),grain:Math.max(0,m.bristles/50-1),
    thick:mix(s.thick)*m.thickness/50,load:flow*Math.max(1,m.load/50),knife:p.shape==='knife',scrape:!!p.scrape,
    resist:clamp(m.viscosity/100),fluid:1.4-.008*m.viscosity,exchange:settings.oilMix??Oil.MIX}
  }
