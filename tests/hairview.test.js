@@ -92,3 +92,19 @@ test('Turning the brush turns every head by that angle',()=>{
   }
   assert.equal(HairLab.config({id:'t',angle:.5}).turn,.5);
 });
+test('A flat head stays put or turns with the stroke, as chosen',()=>{
+  const across=(aim,angle)=>{
+    const p={...HairLab.config({id:'f'}),shape:'flat',layout:'own',aim,bend:0}, ux=Math.cos(angle), uy=Math.sin(angle);
+    const side=Array.from({length:p.count},(_,index)=>{
+      const c=[-3,-2,-1,0].flatMap(k=>[k*100*ux,k*100*uy]);
+      const r=HairLab.path({hair:{index}},{c,a:[100,.8],b:[100,.8]},p).c;
+      return -r[6]*uy+r[7]*ux;
+    });
+    return Math.max(...side)-Math.min(...side);
+  };
+  assert.ok(across('fixed',Math.PI/2)<across('fixed',0)*.1);
+  assert.ok(Math.abs(across('auto',Math.PI/2)-across('auto',0))<1e-6);
+  settings.hair={f:{aim:'?'}};
+  assert.equal(HairLab.config({id:'f'}).aim,'fixed');
+  settings.hair={};
+});

@@ -14,15 +14,10 @@ const ENGINE = new URLSearchParams(location.search).get('engine') === '2d' ? '2d
 
 const useGL = ENGINE === 'gl' && typeof GPUView !== 'undefined' && typeof GLStroke !== 'undefined' && GPUView.init(view);
 
+// Hidden stand-ins until the Classic brushes are ready. They are not listed.
 const DEFAULT_BRUSHES = [
   { id: 'ink',    name: '잉크 펜',     spacing: 0.05, stream: 0.35, hard: 0.96, flow: 1,    jitter: 0,    pSize: 0.85, pOpac: 0,   grain: 0,   tilt: 0 },
-  { id: 'mono',   name: '모노라인',    spacing: 0.05, stream: 0.55, hard: 0.97, flow: 1,    jitter: 0,    pSize: 0,    pOpac: 0,   grain: 0,   tilt: 0 },
-  { id: 'pencil', name: '연필',        spacing: 0.1,  stream: 0.12, hard: 0.6,  flow: 0.5,  jitter: 0.04, pSize: 0.35, pOpac: 0.75, grain: 0.65, tilt: 1 },
-  { id: 'chalk',  name: '분필',        spacing: 0.12, stream: 0.1,  hard: 0.45, flow: 0.7,  jitter: 0.25, pSize: 0.3,  pOpac: 0.5, grain: 0.9, tilt: 0.6 },
-  { id: 'marker', name: '마커',        spacing: 0.04, stream: 0.25, hard: 0.85, flow: 1,    jitter: 0,    pSize: 0.2,  pOpac: 0.1, grain: 0,   tilt: 0 },
-  { id: 'paint',  name: '유화',        spacing: 0.07, stream: 0.2,  hard: 0.55, flow: 0.55, jitter: 0.12, pSize: 0.5,  pOpac: 0.4, grain: 0.35, tilt: 0.4 },
   { id: 'soft',   name: '소프트',      spacing: 0.06, stream: 0.15, hard: 0.15, flow: 0.25, jitter: 0,    pSize: 0.3,  pOpac: 0.6, grain: 0,   tilt: 0 },
-  { id: 'air',    name: '에어브러시',  spacing: 0.06, stream: 0.1,  hard: 0,    flow: 0.06, jitter: 0,    pSize: 0.1,  pOpac: 0.85, grain: 0,  tilt: 0 },
 ];
 
 const OldName = (() => {
@@ -76,11 +71,6 @@ function applyBrushValues(b) {
 }
 const BRUSHES = DEFAULT_BRUSHES.map(b => applyBrushValues(keepOrig({...b})));
 
-for (const b of ProcGen.buildPresets({ spacing: 0.1, stream: 0.2, hard: 0.9, flow: 1, jitter: 0, pSize: 0.5, pOpac: 0.3, grain: 0, tilt: 0 })) {
-  applyBrushValues(keepOrig(b));
-  BRUSHES.push(b);
-}
-
 if (typeof WC_SPECS !== 'undefined') for (const [wc, name, size] of [['basic', '기본 수채화 효과', 130], ['round', '수채화 효과 원형 디테일', 60], ['flat', '수채화 효과 워시 플랫', 180], ['soft', '수채화 효과 워시 소프트', 180], ['splatter', '수채화 효과 젖은 뿌리기', 260]])
   BRUSHES.push(applyBrushValues(keepOrig({ id: 'wc-' + wc, wc, name, size, spacing: 0.03, stream: 0, hard: 0.6, flow: 1, jitter: 0, pSize: 0.5, pOpac: 0.5, grain: 0, tilt: 0 })));
 
@@ -88,6 +78,19 @@ if (typeof Oil !== 'undefined') for (const [k, o] of Object.entries(Oil.SPECS))
   BRUSHES.push(applyBrushValues(keepOrig({ id: 'oil-' + k, oil: k, name: o.name, size: Oil.SIZE, spacing: 0.03, stream: 0, hard: 0.6, flow: Oil.FLOW, jitter: 0, pSize: o.sizeP, pOpac: 0.5, grain: 0, tilt: 0 })));
 if(typeof HairLab!=='undefined') HairLab.add(BRUSHES,b=>BRUSHES.push(applyBrushValues(keepOrig(b))));
 const brushById = id => BRUSHES.find(b => b.id === id) || (typeof VecTool !== 'undefined' && VecTool.brush(id)) || BRUSHES[0];
+// Removed in 0.1.28: the 25 simple brushes that shared names with Classic ones.
+const isRetired = id => /^(ink|mono|pencil|chalk|marker|paint|soft|air|pc-.*)$/.test(id);
+const STARTERS = { brush: ['fr:BASIC.HARD_ROUND_VARIABLE', 'ink'], eraser: ['fr:ERASERS.SOFT_ROUND_VARIABLE', 'soft'], smudge: ['fr:BASIC.SOFT_ROUND_VARIABLE', 'soft'] };
+const starterBrush = toolId => { const [classic, spare] = STARTERS[toolId] || STARTERS.brush; return BRUSHES.some(b => b.id === classic) ? classic : spare; };
+function replaceRetired() {
+  let n = 0;
+  for (const [id, t] of Object.entries(settings.tools)) {
+    if (!STARTERS[id] || !isRetired(t.brushId) || isRetired(starterBrush(id))) continue;
+    const { size, opacity } = t; t.brushId = starterBrush(id); applyBrushDefaults(brushById(t.brushId), id);
+    Object.assign(t, { size, opacity }); n++;
+  }
+  if (n) saveSettings();
+}
 
 function soundSettings(base, raw) {
   const obj = v => v && typeof v === 'object' && !Array.isArray(v), out = { ...base, ...(obj(raw) ? raw : {}) }, hex = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -113,7 +116,7 @@ const settings = soundSettings({
     eraser: { brushId: 'soft', size: 60, opacity: 1 },
   },
 }, store.load('settings', {}));
-const saveSettings = () => store.save('settings', settings);
+const saveSettings = () => { store.save('settings', settings); HairLab.changed(); };
 
 function matchAtelier(s) {
   if (s.atelierRev >= 2) return false;
@@ -150,7 +153,7 @@ if (new URLSearchParams(location.search).get('preview') === 'stamp') {
 if ((settings.wcRev || 0) < 1) { settings.wcRev = 1; settings.water = 0.6; Object.assign(settings.tools.live, { brushId: 'wc-soft', size: 180, opacity: 1 }); saveSettings(); }
 if (settings.wcRev < 2) { settings.wcRev = 2; const k = 'live|' + settings.tools.live.brushId, t = settings.tools.live, w = t.brushId.startsWith('oil-') ? { mix: settings.oilMix ?? .5 } : { water: settings.water ?? .6 }; settings.brushMem = { ...settings.brushMem, [k]: { size: t.size, opacity: t.opacity, ...settings.brushMem?.[k], ...w } }; saveSettings(); }
 
-{ const b = brushById(settings.tools.live.brushId); if (!b.wc && !b.oil) { Object.assign(settings.tools.live, b.id === 'paint' ? { brushId: 'oil-flat', size: 130, opacity: 0.449 } : { brushId: 'wc-soft', size: 180, opacity: 1 }); saveSettings(); } }
+{ const b = brushById(settings.tools.live.brushId); if (!b.wc && !b.oil) { Object.assign(settings.tools.live, settings.tools.live.brushId === 'paint' ? { brushId: 'oil-flat', size: 130, opacity: 0.449 } : { brushId: 'wc-soft', size: 180, opacity: 1 }); saveSettings(); } }
 let tool = 'brush';
 const BRUSH_TOOLS = new Set(['brush', 'smudge', 'eraser', 'live', 'vector']);
 
@@ -482,7 +485,7 @@ function dab(st, x, y, p, tiltInfo) {
   if (st.oilr) {
     const q = Oil.pose(b.oil, st.size, p, st.ptype === 'pen', tiltInfo && tiltInfo.alt, tiltInfo && tiltInfo.azF, st.vAt || 0, st.dyn), rot = b.angle || 0, r = q.size / 2 + 3 + ProcGen.liveRadius(st.size,b.tipGeometry?.soft||0);
     st.stepSize = q.size; growBox(st, x, y, r); Oil.add({ b: 0, x, y, size: q.size, press: q.press, alt: q.alt, az: q.az, rot, flip: false });
-    if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, size: q.size, press: q.press, alt: q.alt, az: m.a, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
+    if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, size: q.size, press: q.press, alt: q.alt, az: m.a, face: m.flip ? m.a + q.az : m.a - q.az, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
     return;
   }
 
@@ -2787,7 +2790,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.27';
+const APP_VERSION = '0.1.28';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -2838,7 +2841,7 @@ function brushCard(b, cur) {
       await idbS('brushes', 'readwrite', st => st.delete(b.id));
       for (const m of [settings.brushMem || {}, brushOverrides]) for (const k of Object.keys(m)) if (k === b.id || k.endsWith('|' + b.id)) delete m[k];
       store.save('brushes', brushOverrides);
-      for (const [id, t] of Object.entries(settings.tools)) if (t.brushId === b.id) { t.brushId = 'ink'; applyBrushDefaults(brushById('ink'), id); }
+      for (const [id, t] of Object.entries(settings.tools)) if (t.brushId === b.id) { t.brushId = starterBrush(id); applyBrushDefaults(brushById(t.brushId), id); }
       syncSliders();
       saveSettings(); buildBrushList();
     };
@@ -2851,6 +2854,7 @@ function setBrushValue(b, k, v) {
   b[k] = v;
   if (k === 'stream' && b.atelier) b.smoothing = v * 100;
   const key = overrideKey(b); brushOverrides[key] = { ...(brushOverrides[key] || {}), [k]: v }; store.save('brushes', brushOverrides);
+  HairLab.changed();
 }
 $('liveShape').onclick=()=>{
   togglePanel('panelBrushSet');
@@ -2861,9 +2865,8 @@ function buildBrushList() {
   $('liveShape').classList.toggle('hidden',tool!=='live');
   if (typeof VecTool !== 'undefined' && VecTool.panels()) return;
   const cur = T().brushId;
-  const list = $('brushList'); list.innerHTML = '';
   const clist = $('customBrushList'); clist.innerHTML = '';
-  for (const b of BRUSHES) if ((!b.atelier || b.custom) && !b.saved && !b.wc && !b.oil && !brushHidden(b)) (b.custom ? clist : list).appendChild(brushCard(b, cur));
+  for (const b of BRUSHES) if (b.custom && !b.saved && !b.wc && !b.oil && !brushHidden(b)) clist.appendChild(brushCard(b, cur));
   buildAtelierList(cur);
   $('customHead').classList.toggle('hidden', !BRUSHES.some(b => b.custom));
   const b = brushById(cur);
@@ -2908,20 +2911,17 @@ function buildAtelierList(cur) {
   $('brushPanelTitle').textContent = { brush: '픽셀 브러시', eraser: '지우개 브러시', smudge: '스머지', live: '라이브 브러시' }[tool] || '브러시';
   const cats = [];
   const live = tool === 'live';
-  const mine = ids => ids.map(id => BRUSHES.find(b => b.id === id)).filter(b => b && (b.saved ? BrushLib.shows(b) : live ? b.wc || b.oil : !b.wc && !b.oil && (!b.atelier || b.custom || AtelierLib.inTool(tool, b.category))));
+  const mine = ids => ids.map(id => BRUSHES.find(b => b.id === id)).filter(b => b && !isRetired(b.id) && (b.saved ? BrushLib.shows(b) : live ? b.wc || b.oil : !b.wc && !b.oil && (!b.atelier || b.custom || AtelierLib.inTool(tool, b.category))));
   const favs = mine(brushMeta.fav).filter(b => !brushHidden(b)), hid = mine(brushMeta.hide);
   if (favs.length) cats.push(['__fav', '즐겨찾기', favs.length]);
   if (has && !live) for (const [k, n] of AtelierLib.CATS) { if (!AtelierLib.inTool(tool, k)) continue; const c = BRUSHES.filter(b => b.atelier && b.category === k && !brushHidden(b)).length; if (c) cats.push([k, n, c]); }
-  const own = BRUSHES.filter(b => !b.atelier && !b.custom && !b.wc && !b.oil);
   if (live) cats.push(['__wc', '수채화', BRUSHES.filter(b => b.wc && !b.saved).length], ['__oil', '유화', BRUSHES.filter(b => b.oil && !b.saved).length]);
-  else cats.push(['__own', 'Palette 기본', own.length]);
   if (!live && BRUSHES.some(b => b.custom && !b.saved)) cats.push(['__custom', '가져온 브러시', BRUSHES.filter(b => b.custom && !b.saved).length]);
   if (typeof BrushLib !== 'undefined') cats.unshift(...BrushLib.cats(toolKey()));
   if (hid.length) cats.push(['__hide', '숨긴 브러시', hid.length]);
   let cat = settings.atelierCat; if (cat && !cats.some(c => c[0] === cat)) cat = null;
   const nav = $('brushNav'); nav.innerHTML = '';
   const fl = $('atelierList'); fl.innerHTML = '';
-  $('ownHead').classList.add('hidden'); $('brushList').classList.toggle('hidden', cat !== '__own');
   $('customHead').classList.add('hidden'); $('customBrushList').classList.toggle('hidden', cat !== '__custom');
   const go = k => { settings.atelierCat = k; saveSettings(); buildAtelierList(cur); $('panelBrush').scrollTop = 0; };
   const fst = !has && typeof AtelierLib !== 'undefined' && AtelierLib.status;

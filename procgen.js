@@ -165,37 +165,6 @@ function substituteGrain(name) {
 }
 
 
-const PRESETS = [
-  { id: 'pc-chalk', name: '분필 (생성)', tip: ['chalk', 7], tex: ['paper', 3, 128, 0.6], size: 40, spacing: 0.2 },
-  { id: 'pc-softpencil', name: '부드러운 연필', tip: null, hard: 0.5, tex: ['paper', 21, 128, 0.8], size: 6, spacing: 0.08, pOpac: 0.7, pSize: 0.3 },
-  { id: 'pc-charcoal', name: '목탄', tip: ['charcoal', 4], tex: ['paper', 5, 128, 0.7], size: 45, spacing: 0.12, angleMode: 'dir' },
-  { id: 'pc-pastel', name: '파스텔', tip: ['chalk', 31], tex: ['canvas', 2, 64, 0.55], size: 50, spacing: 0.15, jitter: 0.12 },
-  { id: 'pc-crayon', name: '크레용', tip: null, hard: 0.8, tex: ['paper', 17, 128, 0.9], size: 22, spacing: 0.08 },
-  { id: 'pc-drybristle', name: '마른 붓', tip: ['bristle', 5], size: 50, spacing: 0.04, angleMode: 'dir', flow: 0.8 },
-  { id: 'pc-rake', name: '갈퀴 붓', tip: ['rake', 3], size: 60, spacing: 0.03, angleMode: 'dir', angle: Math.PI / 2 },
-  { id: 'pc-watercolor', name: '수채 번짐', tip: null, hard: 0.2, tex: ['paper', 13, 256, 0.25], size: 140, spacing: 0.12, flow: 0.15, pOpac: 0.6 },
-  { id: 'pc-oil', name: '유화 강모', tip: ['bristle', 41], tex: ['canvas', 4, 64, 0.3], size: 70, spacing: 0.03, angleMode: 'dir' },
-  { id: 'pc-sponge', name: '스펀지', tip: ['sponge', 8], size: 70, spacing: 0.3, rotJ: Math.PI },
-  { id: 'pc-canvas', name: '캔버스 질감', tip: null, hard: 0.6, tex: ['canvas', 1, 64, 0.7], size: 50, spacing: 0.25 },
-  { id: 'pc-halftone', name: '하프톤 점', tip: null, hard: 0.9, tex: ['dots', 1, 64, 1.0], size: 80, spacing: 0.25 },
-  { id: 'pc-spatter', name: '스패터', tip: ['spatter', 11], size: 60, spacing: 0.6, jitter: 0.75, rotJ: Math.PI, pSize: 0.3 },
-  { id: 'pc-stipple', name: '점묘', tip: ['stipple', 77], size: 40, spacing: 0.5, jitter: 0.3, rotJ: Math.PI },
-  { id: 'pc-foliage', name: '나뭇잎', tip: ['leaf', 1], size: 50, spacing: 0.35, jitter: 0.6, rotJ: Math.PI, pSize: 0.3 },
-  { id: 'pc-grass', name: '풀', tip: ['grass', 6], size: 70, spacing: 0.25, jitter: 0.15, rotJ: 0.25 },
-  { id: 'pc-sparkle', name: '반짝이', tip: ['star', 1], size: 40, spacing: 1.5, jitter: 1, rotJ: 0.4, pSize: 0.5 },
-];
-function buildPresets(base) {
-  return PRESETS.map(p => {
-    const b = { ...base, id: p.id, name: p.name, builtin: 'procgen', size: p.size, spacing: p.spacing,
-      stream: 0.15, flow: p.flow ?? 1, jitter: p.jitter ?? 0, pSize: p.pSize ?? 0.5, pOpac: p.pOpac ?? 0.3,
-      rotJ: p.rotJ ?? 0, angleMode: p.angleMode || 'fixed', angle: p.angle ?? 0, hard: p.hard ?? 0.9, grain: 0, tilt: 0.3 };
-    if (p.tip) b.shape = getTip(p.tip[0], p.tip[1]);
-    if (p.tex) { b.grainTex = getPattern(p.tex[0], p.tex[1], p.tex[2]); b.grainDepth = p.tex[3]; b.grainScale = 1; b.texName = p.tex[0]; }
-    b.tipName = p.tip ? p.tip[0] : 'round';
-    return b;
-  });
-}
-
 const outlines = {
   circle: ['원','M12 1a11 11 0 1 0 0 22a11 11 0 1 0 0-22Z'],
   oval: ['타원','M12 6a11 6 0 1 0 0 12a11 6 0 1 0 0-12Z'],
@@ -708,5 +677,5 @@ function liveRadius(size,soft) {
   return Math.round(Math.min(32,size*.28)*Math.max(0,Math.min(100,soft))/100);
 }
 
-return { activeGeometry, liveFeather, liveRadius, geometry, geometryPicker, switchTip, fitTip, fitPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, buildPresets, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
+return { activeGeometry, liveFeather, liveRadius, geometry, geometryPicker, switchTip, fitTip, fitPicker, tip: getTip, pattern: getPattern, substituteShape, substituteGrain, TIP_KINDS, TEX_STYLES, _test: { hash2, valueNoise, fbm } };
 })();

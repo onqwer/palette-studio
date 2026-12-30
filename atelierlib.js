@@ -102,7 +102,7 @@ const AtelierLib = (() => {
     version = `${man.version}|${(man.files || []).filter(isBrush).length}|n38`;
     const idx = await fdb('readonly', st => st.get('__index')).catch(() => null);
     if (idx && idx.version === version && idx.items.length === man.files.filter(isBrush).length) {
-      for (const m of idx.items) register(m); registerRibbons();
+      for (const m of idx.items) register(m); registerRibbons(); replaceRetired();
       ready = true; if (typeof finishBrushReset === 'function') finishBrushReset(); if (typeof syncSliders === 'function') syncSliders();
       setStatus(null);
       await ensureTools();
@@ -111,7 +111,7 @@ const AtelierLib = (() => {
     }
 
     if (idx && idx.items && idx.items.length && !await reachable(man)) {
-      for (const m of idx.items) register(m); registerRibbons(); ready = true;
+      for (const m of idx.items) register(m); registerRibbons(); replaceRetired(); ready = true;
       if (typeof finishBrushReset === 'function') finishBrushReset(); if (typeof syncSliders === 'function') syncSliders();
       setStatus(null); await ensureTools(); if (typeof buildBrushList === 'function') buildBrushList(); return;
     }
@@ -213,7 +213,7 @@ const AtelierLib = (() => {
       if (!items.length) throw new Error('받은 브러시가 없어요');
       items.sort((a, b) => a.order - b.order);
       await fdb('readwrite', st => st.put({ id: '__index', version, items }));
-      for (const m of items) register(m); registerRibbons();
+      for (const m of items) register(m); registerRibbons(); replaceRetired();
       ready = true; if (typeof finishBrushReset === 'function') finishBrushReset(); if (typeof syncSliders === 'function') syncSliders();
       if (typeof progress === 'function') progress(null);
       toast(`기본 브러시 ${items.length}개를 준비했어요 (${Math.round((performance.now() - t0) / 1000)}초)`);

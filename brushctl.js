@@ -88,7 +88,7 @@ const BrushBasic = (() => {
   function render(b) {
     host ||= document.getElementById('bsBasic'); if (!host) return; host.innerHTML = '';
     if (!b || b.vec || b.vector) return;
-    if (!b.rib) host.append(sldr('각도', -180, 180, 1, Math.round((b.angle || 0) * 180 / Math.PI), v => Math.round(v) + '°', v => { setBrushValue(b, 'angle', v * Math.PI / 180); if (typeof BrushDial !== 'undefined') BrushDial.update(b); HairLab.changed(); requestRender(); }));
+    if (!b.rib) host.append(sldr('각도', -180, 180, 1, Math.round((b.angle || 0) * 180 / Math.PI), v => Math.round(v) + '°', v => { setBrushValue(b, 'angle', v * Math.PI / 180); if (typeof BrushDial !== 'undefined') BrushDial.update(b); requestRender(); }));
     if (b.wc) return wcRows(b);
     if (b.oil) {
       const l = document.createElement('label'), c = document.createElement('input'); l.className = 'chk'; c.type = 'checkbox'; c.checked = b.oilReload !== false; c.setAttribute('aria-label', '색상 다시 불러오기');

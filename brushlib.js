@@ -46,7 +46,7 @@ const BrushLib = (() => {
     BRUSHES.splice(BRUSHES.indexOf(b), 1); await idbS('brushes', 'readwrite', st => st.delete(b.id));
     for (const m of [settings.brushMem || {}, brushOverrides, settings.oilSet || {}, settings.vecSet || {}]) for (const k of Object.keys(m)) if (k === b.id || k.endsWith('|' + b.id)) delete m[k];
     for (const k of ['fav', 'hide']) brushMeta[k] = brushMeta[k].filter(i => i !== b.id); delete brushMeta.name[b.id]; store.save('brushMeta', brushMeta); store.save('brushes', brushOverrides);
-    for (const [id, t] of Object.entries(settings.tools)) if (t.brushId === b.id) { t.brushId = id === 'live' ? 'wc-soft' : id === 'vector' || id === 'vecEraser' ? 'vec:basicRound' : 'ink'; applyBrushDefaults(brushById(t.brushId), id); }
+    for (const [id, t] of Object.entries(settings.tools)) if (t.brushId === b.id) { t.brushId = id === 'live' ? 'wc-soft' : id === 'vector' || id === 'vecEraser' ? 'vec:basicRound' : starterBrush(id); applyBrushDefaults(brushById(t.brushId), id); }
     refresh();
   }
   function refresh() { syncSliders(); saveSettings(); buildBrushList(); requestRender(); }

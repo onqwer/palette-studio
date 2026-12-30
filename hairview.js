@@ -28,7 +28,10 @@ const HairView=(()=>{
   const s=LiveWC.tuned(WC_SPECS[b.wc]||WC_SPECS.basic,{...b.wcs,angle:b.angle||0});
   return custom?{...s,type:1,spaceX:s.type===1?s.spaceX:WC_SPECS.round.spaceX}:s
  }
- const wcRadius=(s,size,p)=>size*.5*(1-s.pRadius[0]+s.pRadius[0]*clamp(p)**s.pRadius[1]);
+ // Pressure and speed influence, as LiveWC and Oil.pose apply it. The sample moves at half speed.
+ const SPEED=.5;
+ const wcRadius=(s,size,p,R)=>size*.5*(R?DynRange.mul(R.W,SPEED,clamp(p)):1-s.pRadius[0]+s.pRadius[0]*clamp(p)**s.pRadius[1]);
+ const wcForce=(p,R)=>R?DynRange.mul(R.F,SPEED,clamp(p)):p;
  function stampAt(ctx,tip,x,y,r,angle){
   const c=Math.cos(angle)*r,s=Math.sin(angle)*r;
   ctx.save();ctx.transform(c,s,s,-c,x,y);
@@ -36,8 +39,8 @@ const HairView=(()=>{
   ctx.drawImage(tip,-1,-1,2,2);ctx.restore()
  }
  function wcSection(ctx,w,h,b,p,tip,spec){
-  const size=w*SCALE.wc,wide=2*wcRadius(spec,size,PRESS);
-  const list=p.enabled?section(p,wide,PRESS):[{x:0,y:0,r:wide/2}];
+  const size=w*SCALE.wc,R=DynRange.of(b),wide=2*wcRadius(spec,size,PRESS,R);
+  const list=p.enabled?section(p,wide,wcForce(PRESS,R)):[{x:0,y:0,r:wide/2}];
   for(const d of list){
    const x=w/2+d.x,y=h/2+d.y;
    ctx.globalAlpha=.3;ctx.beginPath();ctx.arc(x,y,d.r,0,7);ctx.fill();
@@ -49,9 +52,10 @@ const HairView=(()=>{
  // Same accumulation as the SWEEP and DEPO shaders: within a tick stamps add up,
  // between ticks the running sum keeps two thirds, and paint keeps the maximum.
  // Water flow, paper contact and grain are left out.
- function wcStroke(ctx,w,h,p,mask,spec){
+ function wcStroke(ctx,w,h,b,p,mask,spec,flow){
+  const R=DynRange.of(b);
   const pts=route(w,h),sum=new Float32Array(w*h),paint=new Float32Array(w*h);
-  const wet=settings.water??.6,thin=1/(1+wet*wet*.43),[pa,pb]=spec.pAlpha;
+  const wet=settings.water??.6,thin=flow*(1-(settings.wcMedium?.transparency||0)/100)/(1+wet*wet*.43),[pa,pb]=spec.pAlpha;
   const force=v=>clamp(1-pa+pa*Math.max(spec.remapMin,clamp(v))**pb);
   const hairs=Array.from({length:p.count},(_,index)=>({hair:{index},head:true,gen:{d:0,t:0,seed:7919,n:0}}));
   for(let i=1;i<pts.length;i++){
@@ -59,7 +63,7 @@ const HairView=(()=>{
    if(mask)for(let k=0;k<sum.length;k++)sum[k]*=2/3;
    for(const o of hairs){
     const q=HairLab.path(o,{c:[A.x,A.y,...m(1/3),...m(2/3),B.x,B.y],
-     a:[2*wcRadius(spec,STROKE,A.p),A.p,i-1,0],b:[2*wcRadius(spec,STROKE,B.p),B.p,i,0]},p);
+     a:[2*wcRadius(spec,STROKE,A.p,R),wcForce(A.p,R),i-1,0],b:[2*wcRadius(spec,STROKE,B.p,R),wcForce(B.p,R),i,0]},p);
     if(mask)for(const [x,y,r,v,angle] of WCGen.dabs(q,spec,o.gen,o.head)){
      const c=Math.cos(angle)/r,s=Math.sin(angle)/r,n=mask.n,f=force(v)*thin;
      const x1=Math.min(w-1,Math.floor(x+r)),y1=Math.min(h-1,Math.floor(y+r));
@@ -74,7 +78,7 @@ const HairView=(()=>{
      const [ax,ay]=q.c,bx=q.c[6],by=q.c[7],ra=q.a[0]/2,rb=q.b[0]/2,ex=bx-ax,ey=by-ay,len=Math.max(1e-6,ex*ex+ey*ey),e=Math.max(ra,rb)*1.3+1;
      const x1=Math.min(w-1,Math.ceil(Math.max(ax,bx)+e)),y1=Math.min(h-1,Math.ceil(Math.max(ay,by)+e));
      for(let j=Math.max(0,Math.floor(Math.min(ay,by)-e));j<=y1;j++)for(let g=Math.max(0,Math.floor(Math.min(ax,bx)-e));g<=x1;g++){
-      const u=clamp(((g+.5-ax)*ex+(j+.5-ay)*ey)/len),r=ra+(rb-ra)*u,v=Math.max(spec.remapMin,A.p+(B.p-A.p)*u);
+      const u=clamp(((g+.5-ax)*ex+(j+.5-ay)*ey)/len),r=ra+(rb-ra)*u,v=Math.max(spec.remapMin,q.a[1]+(q.b[1]-q.a[1])*u);
       const nx=g+.5-ax-ex*u,ny=j+.5-ay-ey*u,d=Math.sqrt(nx*nx+ny*ny)-r-Math.min(r,40)*v*(wet*wet*.32-.09*(1-wet));
       if(d>0)continue;
       const z=clamp((d+FEATHER_PX)/FEATHER_PX,0,.9999),k=j*w+g;
@@ -154,13 +158,13 @@ const HairView=(()=>{
    resist:clamp(m.viscosity/100),fluid:1.4-.008*m.viscosity,exchange:settings.oilMix??Oil.MIX}
  }
  function oilAim(o,b,p,motion,x,y,size,press){
-  const q=Oil.pose(b.oil,size,press,true),f=HairLab.advance(motion,p,x,y,q.size,q.press);
-  const turn=Math.PI-q.az-(b.angle||0),tilt=Oil.SPECS[b.oil].tilt;
+  const R=DynRange.of(b),q=Oil.pose(b.oil,size,press,true,null,null,R?SPEED:0,R),f=HairLab.advance(motion,p,x,y,q.size,q.press);
+  const turn=Math.PI-HairLab.tipAngle(p,f.ux,f.uy,0,q.az)-(b.angle||0),tilt=Oil.SPECS[b.oil].tilt;
   // Without tilt data the engine assumes a pen held at 45 degrees.
   const grow=1+.7*tilt;
   o.ca=Math.cos(q.az);o.sa=Math.sin(q.az);o.tiltY=grow;o.tiltX=grow/(1+1.25*tilt*(1-Math.max(Math.sin(q.alt),.2)));
-  const rot=b.angle||0,aim=rot!==0||(p.shape!=='knife'&&HairLab.held(p)),lag=f.lag/Math.max(1,q.size);
-  const own=aim?HairLab.facing(p,f.ux,f.uy,q.az,rot):0,off=aim?Math.atan2(f.uy,f.ux)-own:0;
+  const rot=b.angle||0,aim=rot!==0||HairLab.held(p),lag=f.lag/Math.max(1,q.size);
+  const own=aim?HairLab.facing(p,f.ux,f.uy,0,rot):0,off=aim?Math.atan2(f.uy,f.ux)-own:0;
   Object.assign(o,{ux:aim?Math.cos(own):f.ux,uy:aim?Math.sin(own):f.uy,width:f.width,lag:p.layout==='own'?lag*Math.cos(off):lag,cells:p.shape==='knife'||p.layout==='own'?null:HairLab.cells(p,f.width,lag,off),press:q.press,cos:Math.cos(turn),sin:Math.sin(turn)});
   return q.size
  }
@@ -171,18 +175,23 @@ const HairView=(()=>{
  }
  function oilSection(ctx,w,h,b,p,info,flow){
   const o=oilState(b,p,info,flow),motion={},size=w*SCALE.oil,a=new Float32Array(w*h);
-  oilAim(o,b,p,motion,-3*size,0,size,PRESS);oilAim(o,b,p,motion,0,0,size,PRESS);
-  if(!p.enabled)for(let j=0;j<h;j++)for(let i=0;i<w;i++)a[j*w+i]=oilHeight(o,(i+.5-w/2)/size,(j+.5-h/2)/size);
-  else oilDab(o,w,h,w/2,h/2,size,(x,y,v,groove,rim)=>{a[y*w+x]=v*(o.knife?.74+.26*rim:.35+.65*groove)});
+  oilAim(o,b,p,motion,-3*size,0,size,PRESS);
+  // Size influence shows as a smaller or larger head against the untouched brush.
+  const real=Math.min(1/SCALE.oil,oilAim(o,b,p,motion,0,0,size,PRESS)/Oil.pose(b.oil,size,PRESS,true).size)*size;
+  if(!p.enabled)for(let j=0;j<h;j++)for(let i=0;i<w;i++)a[j*w+i]=oilHeight(o,(i+.5-w/2)/real,(j+.5-h/2)/real);
+  else oilDab(o,w,h,w/2,h/2,real,(x,y,v,groove,rim)=>{a[y*w+x]=v*(o.knife?.74+.26*rim:.35+.65*groove)});
   putAlpha(ctx,w,h,a)
  }
  function oilStroke(ctx,w,h,b,p,info,flow,weave){
   const o=oilState(b,p,info,flow,weave),motion={},height=new Float32Array(w*h),alpha=new Float32Array(w*h);
   const pts=route(w,h),near=HairLab.stride(p);
-  let left=0;
+  const medium=Oil.medium(oilSet(b).medium),use=medium.consumption/100,clear=1-medium.transparency/100;
+  let left=0,count=0;
   let gap0=1;
   const dab=(x,y,press)=>{
    const size=oilAim(o,b,p,motion,x,y,STROKE,press);
+   // The brush gives up paint once every ten dabs, as in the PICK shader.
+   if(use&&++count%10===0)o.load*=Math.max(0,1-use*Math.min(1,Math.sqrt(o.press))*Oil.SPECS[b.oil].runout);
    gap0=Math.max(near<1?.5:1,size*Oil.spacing(STROKE)*near);
    oilDab(o,w,h,x,y,size,(i,j,hgt,groove,rim)=>{
     const vx=(i+.5-x)/size+.5,vy=(j+.5-y)/size+.5;
@@ -216,7 +225,7 @@ const HairView=(()=>{
    const A=pts[i-1],B=pts[i],len=Math.hypot(B.x-A.x,B.y-A.y);
    for(left+=len;left>=gap0;){left-=gap0;const t=1-left/len;dab(A.x+(B.x-A.x)*t,A.y+(B.y-A.y)*t,A.p+(B.p-A.p)*t)}
   }
-  putAlpha(ctx,w,h,alpha)
+  putAlpha(ctx,w,h,clear<1?alpha.map(v=>v*clear):alpha)
  }
 
  // Keep the file's own resolution: the engines sample it without mipmaps.
@@ -255,7 +264,7 @@ const HairView=(()=>{
     if(stamp&&stamp!==last){last=stamp;info=pixels(stamp)}
     if(b.wc){
      const spec=wcSpec(b,!!stamp),tip=spec.type===1?stamp||ownTip:null;
-     return part==='section'?wcSection(ctx,w,h,b,p,tip,spec):wcStroke(ctx,w,h,p,tip?stamp?info:own:null,spec)
+     return part==='section'?wcSection(ctx,w,h,b,p,tip,spec):wcStroke(ctx,w,h,b,p,tip?stamp?info:own:null,spec,strokeLevels('live',b,T()).opacity)
     }
     const custom=BrushShelf.live(b).paper;
     if(custom&&custom!==paper){paper=custom;sheet=pixels(custom)}

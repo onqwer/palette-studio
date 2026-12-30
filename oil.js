@@ -379,11 +379,13 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       if (fx.soft && !fx.radius) fx.radius=ProcGen.liveRadius(d.size,fx.soft);
       const prev=b.pathPoint||d, dx=d.x-prev.x, dy=d.y-prev.y, len=Math.hypot(dx,dy);
       b.pathPoint=d;
+      let tipAz=d.az;
       if(hair){
         gl.uniform1f(a.uTravel,Math.min(1,len/Math.max(1,d.size*.08)));
         const f=HairLab.advance(b.motion,hair,d.x,d.y,d.size,d.press);
-        const lag=f.lag/Math.max(1,d.size), rot=(d.flip?-1:1)*(d.rot||0), aim=rot!==0||(!knife&&HairLab.held(hair));
-        const own=aim?HairLab.facing(hair,f.ux,f.uy,d.az,rot):0, turn=aim?Math.atan2(f.uy,f.ux)-own:0;
+        const lag=f.lag/Math.max(1,d.size), rot=(d.flip?-1:1)*(d.rot||0), held=HairLab.held(hair), aim=rot!==0||held;
+        tipAz=HairLab.tipAngle(hair,f.ux,f.uy,d.face||0,d.az);
+        const own=aim?HairLab.facing(hair,f.ux,f.uy,d.face||0,rot):0, turn=aim?Math.atan2(f.uy,f.ux)-own:0;
         // In the brush's own head the drag runs along the head, so only that share counts.
         gl.uniform4f(a.uBend,aim?Math.cos(own):f.ux,aim?Math.sin(own):f.uy,f.width,hair.layout==='own'?lag*Math.cos(turn):lag);
         if(!knife&&hair.layout!=='own')gl.uniform3fv(a.uCell,HairLab.cells(hair,f.width,lag,turn).flatMap(c=>[c.x,c.y,c.r]))
@@ -393,7 +395,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       if (w > 0 && h > 0) {
         gl.useProgram(pr.stamp.p); gl.bindFramebuffer(gl.FRAMEBUFFER, cell.f[0]); gl.viewport(0, 0, S, S); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, w, h);
         bind(0, T.fg, a.uFg); bind(1, T.ht, a.uHt); bind(2, b.p[b.i], a.uPick); bind(3, b.l[b.i], a.uLoad); bind(6, b.c[b.i], a.uBase); bind(4, tips[fx.kind], a.uTip); bind(5, fiber, a.uFib); bind(7,T.org,a.uUnder);
-        const th = (d.flip ? 0 : Math.PI) - d.az - (d.flip ? -1 : 1) * (d.rot || 0);
+        const th = (d.flip ? 0 : Math.PI) - tipAz - (d.flip ? -1 : 1) * (d.rot || 0);
 
         gl.uniform2f(a.uCenter,d.x,d.y); gl.uniform2f(a.uTangent,len?dx/len:0,len?dy/len:0); gl.uniform2i(a.uO, x0, y0); gl.uniform2f(a.uC, X, Y); gl.uniform1f(a.uS, d.size); gl.uniform1f(a.uPress, d.press); gl.uniform1f(a.uAlt, d.alt); gl.uniform1f(a.uAz, d.ax ?? d.az);
         gl.uniform3f(a.uRot, Math.cos(th), Math.sin(th), d.flip ? -1 : 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST); gl.activeTexture(gl.TEXTURE0);

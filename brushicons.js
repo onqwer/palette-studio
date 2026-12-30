@@ -363,7 +363,7 @@ var BrushIcons = (() => {
 
     for (const src of BRUSHES.slice()) {
       if (!list.isConnected || choose !== sel.chooseMaterial) return;
-      if (src.vec || src === target) continue;
+      if (src.vec || src === target || isRetired(src.id)) continue;
       const key = kind + src.id, fixed = src.atelier && !src.custom && !src.rib;
       let url = fixed && previews.get(key);
       if (url === undefined || !fixed) {
