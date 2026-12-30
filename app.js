@@ -4850,8 +4850,9 @@ $('newSize').onchange = e => { $('newCustom').classList.toggle('hidden', e.targe
 for (const id of ['newW', 'newH', 'newPpi']) $(id).oninput = customInfo;
 $('newUnit').onchange = customInfo;
 
+// Safari's fingerprinting protection shifts every value read back by up to 3, so an opaque pixel may read as 252.
 function canvasFits(w, h) {
-  try { const c = mk(w, h), x = c.getContext('2d'); x.fillRect(w - 1, h - 1, 1, 1); const ok = x.getImageData(w - 1, h - 1, 1, 1).data[3] === 255; c.width = c.height = 1; return ok; } catch { return false; }
+  try { const c = mk(w, h), x = c.getContext('2d'); x.fillRect(w - 1, h - 1, 1, 1); const ok = x.getImageData(w - 1, h - 1, 1, 1).data[3] >= 128; c.width = c.height = 1; return ok; } catch { return false; }
 }
 $('galNew').onclick = () => {
   const v = $('newSize').value;
