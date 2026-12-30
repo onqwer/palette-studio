@@ -36,3 +36,12 @@ test('Layer patch restores gloss with color and height and clears it on undo',()
   oil.patch(l,4,3,r,{...paint,gloss:null});
   assert.equal(l.oil.gloss[6],0);
 });
+
+test('Bristle strength runs one way and keeps the middle untouched',()=>{
+  for (const own of [.05,.3,.623,.89,1]) {
+    assert.equal(oil.smoothness(own,50),own);
+    assert.equal(oil.smoothness(own,0),1);
+    for (let b=1;b<=100;b++) assert.ok(oil.smoothness(own,b)<=oil.smoothness(own,b-1));
+  }
+  assert.ok(src.includes('uPaint.x > 1.0 && uHair.x >= 0.0'));
+});

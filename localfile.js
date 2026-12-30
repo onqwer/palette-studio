@@ -193,7 +193,7 @@ const LocalFile = {
   async state() {
     const o = { brush: null, shell: null, keep: null, use: null };
     try { const x = await idbS('atelier', 'readonly', st => st.get('__index')); o.brush = x ? x.items.length : 0; } catch {          }
-    try { const n = (await caches.keys()).filter(k => k.startsWith('brushlab-')); o.shell = !!navigator.serviceWorker?.controller && n.includes('brushlab-v' + APP_VERSION); } catch {          }
+    try { const n = (await caches.keys()).filter(k => k === 'palette-studio-v' + APP_VERSION); o.shell = !!navigator.serviceWorker?.controller && n.length > 0; } catch {          }
     try { o.keep = await navigator.storage.persisted(); const e = await navigator.storage.estimate(); o.use = e.usage; o.quota = e.quota; } catch {          }
     return o;
   },

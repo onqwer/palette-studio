@@ -53,7 +53,7 @@ const HairLab=(()=>{
   $('hairOn').checked=p.enabled;$('hairOn').onchange=e=>{p.enabled=e.target.checked;save('enabled');buildBrushList()};
   $('hairToggle').hidden=knife;host.querySelector('summary').textContent=knife?(p.scrape?'긁기 나이프':'덧칠 나이프')+' · 안료 혼합':'붓모 물리 · 안료 혼합';
   $('pigmentOn').checked=settings.spectral!==false;
-  $('pigmentOn').onchange=e=>{settings.spectral=e.target.checked;delete settings.hair[b.id].spring;delete settings.hair[b.id].bend;saveSettings()};
+  $('pigmentOn').onchange=e=>{settings.spectral=e.target.checked;saveSettings()};
   box.replaceChildren();
   if(p.scrape){
    const note=document.createElement('p');note.className='hint';

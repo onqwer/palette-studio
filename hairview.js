@@ -98,8 +98,15 @@ const HairView=(()=>{
   const tx=o.ca*sx+o.sa*sy,ty=o.ca*sy-o.sa*sx;
   const u=o.cos*tx-o.sin*ty+.5,v=o.cos*ty+o.sin*tx+.5;
   if(u<0||v<0||u>=1||v>=1)return 0;
+  o.u=u;o.v=v;
   const k=((v*o.n|0)*o.n+(u*o.n|0))*3,t=o.tip;
   return (t[k]*(1-o.split)+t[k+2]*o.split)*(1-o.smooth)+t[k+1]*o.smooth
+ }
+ // Single hairs stand out when the bristle strength is above the middle.
+ function oilGrain(o,height,u,v){
+  if(!o.grain||height<=0)return height;
+  const x=Math.min(o.n-1,(u+.003)*o.n|0);
+  return clamp(height+o.grain*(height-o.tip[((v*o.n|0)*o.n+x)*3]))
  }
  // Same noise as the oil shader.
  const cell=(x,y)=>{let n=Math.imul(x,1597334677)^Math.imul(y,3812015801);n=Math.imul(n^(n>>>15),2246822519);return (n>>>8)/16777215};
@@ -108,7 +115,7 @@ const HairView=(()=>{
   return (a+(cell(i+1,j)-a)*fx)*(1-fy)+(b+(cell(i+1,j+1)-b)*fx)*fy
  }
  // Calls each(x,y,height,groove,rim,plane) for the pixels one dab touches.
- let high=new Float32Array(0),deep=new Float32Array(0);
+ let high=new Float32Array(0),deep=new Float32Array(0),tipU=new Float32Array(0),tipV=new Float32Array(0);
  function oilDab(o,w,h,x,y,size,each){
   const x0=Math.max(0,Math.floor(x-size/2)),x1=Math.min(w,Math.ceil(x+size/2)),y0=Math.max(0,Math.floor(y-size/2)),y1=Math.min(h,Math.ceil(y+size/2));
   const cols=x1-x0,rows=y1-y0;if(cols<=0||rows<=0)return;
@@ -145,11 +152,12 @@ const HairView=(()=>{
     const groove=1-step((.16+.21*loose)*fill,(.46+.2*loose)*fill,Math.abs((lane-cell-.5+offset*.29)/(1+.43*o.own.variation*Math.sin(cell*23+7))));
     let v=oilHeight(o,px,py)*(1-step(.23,.43,reach))*(1-step(.45,.5,side))*(.68+.32*groove)*open*(1+.45*o.own.variation*Math.sin(cell*47+3));
     if(fill<1)v*=1+(groove-1)*Math.min(1,(1-fill)*2);
+    v=oilGrain(o,v,o.u,o.v);
     if(v>0)each(i,j,v,groove,step(.33,.47,side))
    }
    return
   }
-  if(high.length<cols*rows){high=new Float32Array(cols*rows);deep=new Float32Array(cols*rows)}
+  if(high.length<cols*rows){high=new Float32Array(cols*rows);deep=new Float32Array(cols*rows);tipU=new Float32Array(cols*rows);tipV=new Float32Array(cols*rows)}
   high.fill(0,0,cols*rows);
   for(const c of o.cells){
    const r=c.r*size,cx=x+(o.ux*c.x-o.uy*c.y)*size,cy=y+(o.uy*c.x+o.ux*c.y)*size;
@@ -158,17 +166,19 @@ const HairView=(()=>{
     const dx=i+.5-cx,dy=j+.5-cy,near=Math.sqrt(dx*dx+dy*dy)/r;
     if(near>=1)continue;
     const inner=1-step(.35,1,near),v=oilHeight(o,dx/(2*r),dy/(2*r))*(.68+.32*inner),k=(j-y0)*cols+i-x0;
-    if(v>high[k]){high[k]=v;deep[k]=inner}
+    if(v>high[k]){high[k]=v;deep[k]=inner;tipU[k]=o.u;tipV[k]=o.v}
    }
   }
   const width=Math.max(.12,o.width)*size;
-  for(let j=0,k=0;j<rows;j++)for(let i=0;i<cols;i++,k++)if(high[k])
-   each(i+x0,j+y0,high[k],deep[k],step(.33,.47,Math.abs(-o.uy*(i+x0+.5-x)+o.ux*(j+y0+.5-y))/width))
+  for(let j=0,k=0;j<rows;j++)for(let i=0;i<cols;i++,k++){
+   const v=oilGrain(o,high[k],tipU[k],tipV[k]);
+   if(v>0)each(i+x0,j+y0,v,deep[k],step(.33,.47,Math.abs(-o.uy*(i+x0+.5-x)+o.ux*(j+y0+.5-y))/width))
+  }
  }
  function oilState(b,p,info,flow,weave){
   const s=Oil.SPECS[b.oil],m=Oil.medium(oilSet(b).medium),mix=([a,c])=>(1-flow)*a+flow*c;
   const grain=oilSet(b).fiber===false?0:m.tooth/50;
-  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:p.count,variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:clamp(mix(s.smooth)+(50-m.bristles)/100),
+  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:p.count,variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:Oil.smoothness(mix(s.smooth),m.bristles),grain:Math.max(0,m.bristles/50-1),
    thick:mix(s.thick)*m.thickness/50,load:flow*Math.max(1,m.load/50),knife:p.shape==='knife',scrape:!!p.scrape,
    resist:clamp(m.viscosity/100),fluid:1.4-.008*m.viscosity,exchange:settings.oilMix??Oil.MIX}
  }
@@ -193,7 +203,7 @@ const HairView=(()=>{
   oilAim(o,b,p,motion,-3*size,0,size,PRESS);
   // Size influence shows as a smaller or larger head against the untouched brush.
   const real=Math.min(1/SCALE.oil,oilAim(o,b,p,motion,0,0,size,PRESS)/Oil.pose(b.oil,size,PRESS,true).size)*size;
-  if(!p.enabled)for(let j=0;j<h;j++)for(let i=0;i<w;i++)a[j*w+i]=oilHeight(o,(i+.5-w/2)/real,(j+.5-h/2)/real);
+  if(!p.enabled)for(let j=0;j<h;j++)for(let i=0;i<w;i++){const v=oilHeight(o,(i+.5-w/2)/real,(j+.5-h/2)/real);a[j*w+i]=oilGrain(o,v,o.u,o.v)}
   else oilDab(o,w,h,w/2,h/2,real,(x,y,v,groove,rim)=>{a[y*w+x]=v*(o.knife?.74+.26*rim:.35+.65*groove)});
   putAlpha(ctx,w,h,a)
  }

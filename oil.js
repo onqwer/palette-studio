@@ -31,6 +31,9 @@ const Oil = (() => {
   const TILT = { mode: 0, first: UNIT, domain: [35 * RAD, 20 * RAD], output: [1, 2], limit: 3.4028234663852886e38 };
   const FLOW_CURVE = Object.freeze({ ...TILT, second: [0, 2] });
 
+  // Bristle strength 50 keeps the brush as it is, 0 is fully smooth.
+  const smoothness = (own, b) => Math.min(1, Math.max(0, b < 50 ? own + (1 - own) * (50 - b) / 50 : own + (50 - b) / 100));
+
   function pose(kind, size, p, pen, altDeg, az, v = 0, R = null) {
     const s = SPECS[kind], q = evaluateOilPoint([size, pen || R ? p : 1, pen ? v : -1, altDeg == null ? Math.PI / 2 : altDeg * RAD, altDeg == null || az == null ? 100 : az], 0,
       R ? { width: { ...TILT, first: R.W.slice(0, 2), second: R.W.slice(2) }, flow: { ...TILT, first: R.F.slice(0, 2), second: R.F.slice(2) }, angle: 0 }
@@ -148,7 +151,8 @@ void main() {
     rim=smoothstep(.33,.47,abs(lateral)/max(.12,uBend.z));
   }
   if(h<=0.)return;
-  if (uPaint.x != 1.0) {
+  // Above the middle, single hairs stand out; below it only the smoothing changes. A blade has none.
+  if (uPaint.x > 1.0 && uHair.x >= 0.0) {
     float hair = textureLod(uTip,uv+vec2(0.003,0.0),0.0).r;
     h = sat(h + (uPaint.x-1.0)*(h-hair));
   }
@@ -158,12 +162,14 @@ void main() {
   if(uHair.x<0.){
     // Picked-up colour lies on the blade in uneven streaks, and spreads along the blade.
     // Pass after pass the streaks even out into one mixed colour.
-    if(hard<=0.)ink.rgb=mix(texelFetch(uBase,b,0).rgb,K.rgb,sat(L.x*2.*streak));
+    // A well-loaded laying knife keeps mostly its own paint, however far it is drawn.
+    float share=hard>0.?1.:mix(.8,.3,sat(3.*uThick*res));
+    if(hard<=0.)ink.rgb=mix(texelFetch(uBase,b,0).rgb,K.rgb,share*sat(L.x*2.*streak));
     vec4 sum=vec4(0.);
     for(int i=-2;i<=2;i++){
       ivec2 s=clamp(ivec2((v+normal*uBlade.x*.32*float(i))*${P}.0),ivec2(0),ivec2(${P-1}));
       vec3 l=texelFetch(uLoad,s,0).xyz; float m=max(l.z,.001);
-      sum+=vec4(mix(texelFetch(uBase,s,0).rgb,texelFetch(uPick,s,0).rgb,sat(l.x)),1.)*m;
+      sum+=vec4(mix(texelFetch(uBase,s,0).rgb,texelFetch(uPick,s,0).rgb,share*sat(l.x)),1.)*m;
     }
     ink.rgb=mix(ink.rgb,sum.rgb/sum.a,hard>0.?.25+.4*(1.-streak):.25);
   }
@@ -407,7 +413,7 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
       layer = l; sel = !!opt.sel; lock = !!opt.lock; sp = SPECS[opt.kind]; queue = [];
       const f = Math.fround(opt.flow), mix = ([a, b]) => (1 - f) * a + f * b;
       const m = medium(opt.medium), wet = wetness(l);
-      fx = { m, size:opt.size||SIZE, hair:opt.hair?.enabled?opt.hair:null, spectral:!!opt.spectral, strength:opt.material?.strength??100, soft:opt.material?.soft||0, radius:ProcGen.liveRadius(opt.size||0,opt.material?.soft||0), hasFinish:!!o?.gloss, kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f * Math.max(1,m.load/50), coat: 1-Math.min(1,Math.max(0,m.transparency/100)), exchange: wet*opt.mix, wet, pickup: wet*(m.pickup/100)**3, smooth: Math.min(1,Math.max(0,mix(sp.smooth)+(50-m.bristles)/100)), thick: mix(sp.thick)*m.thickness/50, col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
+      fx = { m, size:opt.size||SIZE, hair:opt.hair?.enabled?opt.hair:null, spectral:!!opt.spectral, strength:opt.material?.strength??100, soft:opt.material?.soft||0, radius:ProcGen.liveRadius(opt.size||0,opt.material?.soft||0), hasFinish:!!o?.gloss, kind: opt.kind, fiber: opt.fiber === false ? 0 : 1, flow: f * Math.max(1,m.load/50), coat: 1-Math.min(1,Math.max(0,m.transparency/100)), exchange: wet*opt.mix, wet, pickup: wet*(m.pickup/100)**3, smooth: smoothness(mix(sp.smooth),m.bristles), thick: mix(sp.thick)*m.thickness/50, col: opt.col, inkA: opt.inkA ?? 1, swt: opt.swt || null, dry: !!opt.dry, has: !!o };
       const tag = [m.load, opt.kind, opt.count, ...opt.col, opt.inkA ?? 1, opt.swt ? opt.swt.key : ''].join(); keep = opt.reload === false && !opt.dry && used === tag && brushes.length === opt.count; used = opt.dry ? null : tag;
       while (brushes.length > opt.count) freeBrush(brushes.pop()); while (brushes.length < opt.count) brushes.push(newBrush());
       if (keep) brushes.forEach(keepBrush);
@@ -567,6 +573,6 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
   }
   function end() { layer = null; queue = []; none(box); }
   function takeDirty() { const d = isFinite(box.x0) ? { x0: box.x0 - 1, y0: box.y0 - 1, x1: box.x1 + 1, y1: box.y1 + 1 } : { ...box }; none(box); return d; }
-  return { defaults, medium, drySeconds, wetness, SPECS, SIZE, FLOW, MIX, pose, spacing, init, prepare, ready, begin, add, flush, restart, result, patch, end, takeDirty, load,
+  return { defaults, medium, drySeconds, wetness, SPECS, SIZE, FLOW, MIX, pose, smoothness, spacing, init, prepare, ready, begin, add, flush, restart, result, patch, end, takeDirty, load,
     get texture() { return T.out; }, get layer() { return layer; }, get ok() { return alive(); } };
 })();
