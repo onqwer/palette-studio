@@ -336,5 +336,7 @@ const BrushPack = (() => {
       img.src = src;
     } catch { img.src = url; }
   }
-  return { ready, install, read, bytes, image, get active() { return active; } };
+  // Same file the engines get from image(), as raw bytes.
+  const asset = async url => await ready ? read(url) : fetch(url);
+  return { ready, install, read, bytes, image, asset, get active() { return active; } };
 })();

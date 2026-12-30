@@ -1,7 +1,15 @@
 
 
-const VERSION = 'palette-studio-v0.1.23';
+const VERSION = 'palette-studio-v0.1.24';
 const SHELL = [
+  'assets/studio/prev/phys-oil-filbert.png',
+  'assets/studio/prev/phys-oil-flat.png',
+  'assets/studio/prev/phys-oil-knife.png',
+  'assets/studio/prev/phys-oil-round.png',
+  'assets/studio/prev/phys-wc-flat.png',
+  'assets/studio/prev/phys-wc-round.png',
+  'assets/studio/prev/phys-wc-split.png',
+
   'assets/classic/oil/mat-iris-canvas-1.png',
   'assets/classic/oil/oil_blocky.png',
   'assets/classic/oil/oil_detail.png',
@@ -73,7 +81,7 @@ const SHELL = [
   'assets/classic/stamp/test_bristles.png',
   'assets/classic/stamp/test_bristles_2.png',
   'assets/classic/stamp/test_bristles_3.png',
-'./', 'index.html', 'photo.html', 'style.css', 'penlog.js', 'look.js', 'axissnap.js', 'brushlib.js', 'vector.js', 'vectrim.js', 'swatch.js', 'veclayer.js', 'gallery.js', 'jpgenc.js', 'app.js', 'glstroke.js', 'livebrush.js', 'brushpack.js', 'hair.js', 'spectral-gl.js', 'watercolor.js', 'mixer.js', 'blend.js', 'oil.js', 'ribbon.js', 'dynrange.js', 'gpuview.js', 'atelierlib.js', 'ui.js', 'pcurve.js', 'shapes.js', 'tools.js', 'outside.js', 'liquify.js', 'fonts.js', 'localfile.js', 'perspcap.js', 'aids.js', 'touchkey.js', 'artfile.js', 'procgen.js', 'brushio.js', 'palettes.js', 'brushctl.js', 'brushdial.js', 'brushicons.js', 'pentool.js',
+'./', 'index.html', 'photo.html', 'style.css', 'penlog.js', 'look.js', 'axissnap.js', 'brushlib.js', 'vector.js', 'vectrim.js', 'swatch.js', 'veclayer.js', 'gallery.js', 'jpgenc.js', 'app.js', 'glstroke.js', 'livebrush.js', 'brushpack.js', 'hair.js', 'hairview.js', 'spectral-gl.js', 'watercolor.js', 'mixer.js', 'blend.js', 'oil.js', 'ribbon.js', 'dynrange.js', 'gpuview.js', 'atelierlib.js', 'ui.js', 'pcurve.js', 'shapes.js', 'tools.js', 'outside.js', 'liquify.js', 'fonts.js', 'localfile.js', 'perspcap.js', 'aids.js', 'touchkey.js', 'artfile.js', 'procgen.js', 'brushio.js', 'palettes.js', 'brushctl.js', 'brushdial.js', 'brushicons.js', 'pentool.js',
   'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   ...['flat','round','filbert','detail','slab','blocky','glaze'].map(kind => 'assets/studio/oil/oil_' + kind + '.png'),
   ...['oil-flat','oil-round','oil-filbert','oil-detail','oil-glaze','oil-chunky','oil-short','wc-basic','wc-round','wc-flat','wc-soft','wc-splatter'].map(n => 'assets/studio/prev/' + n + '.png'),

@@ -398,7 +398,7 @@
   };
   document.addEventListener('pointerdown', e => {
     // Brush navigation replaces the tapped node. A synthetic click would let the native tap reopen the next row.
-    if (e.pointerType === 'mouse' || e.target.closest('.bi-sel-wrap, #toolrail, #optBrushSet, #brushNav, #atelierList')) return;
+    if (e.pointerType === 'mouse' || e.target.closest('.bi-sel-wrap, #toolrail, #optBrushSet, #brushNav, #atelierList, #liveShape')) return;
     const el = tapTarget(e.target);
     if (el) downs.set(e.pointerId, { el, x: e.clientX, y: e.clientY, t: performance.now() });
   }, true);

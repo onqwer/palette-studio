@@ -21,6 +21,7 @@ var BrushIcons = (() => {
 
   let _brush = null;
   const _cache = new Map();
+  const nativeTips = new Map();
 
   function _injectStyles() {
     if (document.getElementById('bi-styles')) return;
@@ -118,6 +119,25 @@ var BrushIcons = (() => {
     return c;
   }
 
+  // Downsampling a one-pixel line can skip every painted texel. Use
+  // area filtering first, then preserve peaks for very sparse thumbnails.
+  function drawMask(ctx,src,n) {
+    ctx.imageSmoothingQuality='high';
+    ctx.drawImage(src,0,0,n,n);
+    if (src.width<=n && src.height<=n) return;
+    const out=ctx.getImageData(0,0,n,n), d=out.data;
+    let count=0;
+    for (let i=3;i<d.length;i+=4) if (d[i]>40 && ++count>=n) return;
+    const w=src.width,h=src.height,a=src.getContext('2d').getImageData(0,0,w,h).data;
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) {
+      const v=a[4*(y*w+x)+3];
+      if (!v) continue;
+      const j=4*(Math.floor(y*n/h)*n+Math.floor(x*n/w))+3;
+      if (v>d[j]) d[j]=v;
+    }
+    ctx.putImageData(out,0,0);
+  }
+
   function _tipDataUrl(srcCanvas) {
     const out = _tmpCanvas(THUMB_PX);
     const ctx = out.getContext('2d');
@@ -130,7 +150,7 @@ var BrushIcons = (() => {
     mx.fillStyle = '#000000';
     mx.fillRect(0, 0, THUMB_PX, THUMB_PX);
     mx.globalCompositeOperation = 'destination-in';
-    mx.drawImage(srcCanvas, 0, 0, THUMB_PX, THUMB_PX);
+    drawMask(mx,srcCanvas,THUMB_PX);
     ctx.drawImage(mask, 0, 0);
     return out.toDataURL();
   }
@@ -162,6 +182,76 @@ var BrushIcons = (() => {
 
     if (url && value !== 'orig') _cache.set('tip-' + value, url);
     return url;
+  }
+
+  async function originalTip(b) {
+    if (!b) return null;
+    if (b.vec) return ProcGen.geometry('circle');
+    const original = b._file ? b._file.shape : b.origShape || (!b.tipName && !b.tipGeometry && b.shape);
+    if (original) return original;
+    if (b._nativeTip) return b._nativeTip;
+    if (b.oil || b.rib || (b.wc && WC_SPECS[b.wc].stamp)) {
+      const key = b.srcId || b.id;
+      if (!nativeTips.has(key)) nativeTips.set(key,
+        BrushShelf.source({...b, shape:null, tipName:undefined}, 'tip')
+          .catch(() => { nativeTips.delete(key); return null; }));
+      return nativeTips.get(key);
+    }
+    if (b.atelier && !b._loaded) {
+      const src = await BrushShelf.librarySource(b,'tip').catch(()=>null);
+      if (src) return src;
+    }
+    return baseTip({...b, shape:null, hard:Number.isFinite(b.hard) ? b.hard : 1});
+  }
+
+  const nativeTexes = new Map();
+  async function originalTex(b) {
+    if (!b || b.vec) return null;
+    const original = b._file ? b._file.grainTex : b.origGrain || (b.texName === undefined && b.grainTex);
+    if (original) return original;
+    if (!(b.oil || b.wc || b.rib)) return null;
+    const key = b.srcId || b.id;
+    if (!nativeTexes.has(key)) nativeTexes.set(key,
+      BrushShelf.source({...b, grainTex:null, texName:undefined}, 'tex')
+        .catch(() => { nativeTexes.delete(key); return null; }));
+    return nativeTexes.get(key);
+  }
+  async function drawTex(canvas, b) {
+    const ticket = canvas.previewToken = {};
+    const src = await originalTex(b);
+    if (canvas.previewToken !== ticket) return;
+    const ctx = canvas.getContext('2d'), n = canvas.width;
+    ctx.clearRect(0,0,n,n);
+    if (!src) return;
+    // Show a crop at natural scale so the weave stays readable.
+    const side = Math.min(src.width,src.height,n*2);
+    ctx.drawImage(src,0,0,side,side,0,0,n,n);
+    ctx.globalCompositeOperation='destination-over';
+    ctx.fillStyle='#000'; ctx.fillRect(0,0,n,n);
+    ctx.globalCompositeOperation='source-over';
+  }
+
+  // Draw directly so the original tile is ready even in a collapsed picker.
+  async function drawTip(canvas, b, selected) {
+    const ticket = canvas.previewToken = {};
+    const src = (selected && b?.shape) || await originalTip(b);
+    if (!src || canvas.previewToken !== ticket) return;
+    const ctx = canvas.getContext('2d'), n = canvas.width;
+    ctx.clearRect(0,0,n,n);
+    drawMask(ctx,src,n);
+    // Watercolour stamps are faint by design; stretch them to a readable thumbnail.
+    const img=ctx.getImageData(0,0,n,n), d=img.data;
+    let peak=0;
+    for (let i=3;i<d.length;i+=4) if (d[i]>peak) peak=d[i];
+    if (peak && peak<200) {
+      for (let i=3;i<d.length;i+=4) d[i]=Math.min(255,d[i]*255/peak);
+      ctx.putImageData(img,0,0);
+    }
+    ctx.globalCompositeOperation='source-in';
+    ctx.fillStyle='#000'; ctx.fillRect(0,0,n,n);
+    ctx.globalCompositeOperation='destination-over';
+    ctx.fillStyle='#fff'; ctx.fillRect(0,0,n,n);
+    ctx.globalCompositeOperation='source-over';
   }
 
   function _drawTexture(ctx, src) {
@@ -321,7 +411,10 @@ var BrushIcons = (() => {
       const label = (labelMap[val] || opt.textContent).replace(' (생성)', '').replace('…', '').trim();
 
       const capturedOrig = !sel.vectorBrush && _brush?._file ? (kind === 'tip' ? _brush._file.shape : _brush._file.grainTex) : origCanvas;
-      const item = _makeItem(val, label, () => thumbFn(val, capturedOrig));
+      const original = kind === 'tip' && (val === 'orig' || val === '');
+      const item = _makeItem(val, label, () => original ? null : thumbFn(val, capturedOrig));
+      if (kind === 'tex' && val === 'orig') drawTex(item.querySelector('canvas'), _brush);
+      if (original) drawTip(item.querySelector('canvas'), sel.vectorBrush || _brush, false);
       item.onclick = function (e) {
         e.stopPropagation();
         grid.closest('dialog').close();
@@ -358,18 +451,21 @@ var BrushIcons = (() => {
     const displayLabel = (labelMap[currentVal] || rawLabel).replace(' (생성)', '').replace('…', '').trim();
     selLabel.textContent = displayLabel;
 
+    if (kind === 'tip' && (currentVal === 'orig' || currentVal === '' || (!sel.vectorBrush && _brush?.shape))) {
+      drawTip(selThumb,sel.vectorBrush || _brush,true);
+      return;
+    }
+    if (kind === 'tex' && currentVal === 'orig') { drawTex(selThumb, _brush); return; }
+    const ticket = selThumb.previewToken = {};
     const url = thumbFn(currentVal, origCanvas);
+    const ctx = selThumb.getContext('2d');
+    ctx.clearRect(0,0,THUMB_PX,THUMB_PX);
     if (url) {
       const img = new Image();
       img.onload = () => {
-        const ctx = selThumb.getContext('2d');
-        if (ctx) { ctx.clearRect(0, 0, THUMB_PX, THUMB_PX); ctx.drawImage(img, 0, 0, THUMB_PX, THUMB_PX); }
+        if (selThumb.previewToken === ticket) ctx.drawImage(img,0,0,THUMB_PX,THUMB_PX);
       };
       img.src = url;
-    } else {
-
-      const ctx = selThumb.getContext('2d');
-      if (ctx) ctx.clearRect(0, 0, THUMB_PX, THUMB_PX);
     }
   }
 
@@ -386,6 +482,7 @@ var BrushIcons = (() => {
     const titleEl = document.createElement('span');
     titleEl.className = 'bi-row-title';
     titleEl.textContent = title;
+    if (!sel.vectorBrush) titleEl.id = 'bi-title-' + kind;
     titleEl.setAttribute('aria-hidden', 'true');
     row.appendChild(titleEl);
 
@@ -473,6 +570,16 @@ var BrushIcons = (() => {
 
   function sync(b) {
     _brush = b;
+    // The knife has a fixed blade; every other bristle brush stamps one tip per bundle.
+    const hair = typeof HairLab !== 'undefined' && (b?.wc || b?.oil) ? HairLab.config(b) : null;
+    const knife = !!hair?.enabled && hair.shape === 'knife';
+    const title = document.getElementById('bi-title-tip');
+    if (title) {
+      title.textContent = hair?.enabled ? '다발 모양' : '모양';
+      title.closest('.bi-row').classList.toggle('hidden', knife);
+    }
+    document.getElementById('bsShareTip')?.classList.toggle('hidden', knife);
+    document.getElementById('bsGeometry')?.closest('details').classList.toggle('hidden', knife);
     const tipSel = document.getElementById('bsTip');
     const texSel = document.getElementById('bsTex');
     if (tipSel) _updateGrid(tipSel, 'tip');

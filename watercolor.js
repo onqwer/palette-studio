@@ -530,8 +530,8 @@ void main() {
   let lock = false, clip = null, selT = null;
   function lay() {
     const pm = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL), put = (t, c = layer.canvas) => { gl.bindTexture(gl.TEXTURE_2D, t); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, c); };
-    lock = !!layer.alphaLock; for (const [k, on] of [['org', lock || clip || medium.transparency > 0], ['sel', clip]]) if (on && !T[k]) { T[k] = image(gl.RGBA8, W, H); T.all.push(T[k]); }
-    gl.activeTexture(gl.TEXTURE7); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); put(T.C[0]); put(T.C[1]); if (lock || clip || medium.transparency > 0) put(T.org); if (clip) put(T.sel, clip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pm);
+    lock = !!layer.alphaLock; for (const [k, on] of [['org', lock || clip || (medium.transparency > 0 || medium.soft > 0)], ['sel', clip]]) if (on && !T[k]) { T[k] = image(gl.RGBA8, W, H); T.all.push(T[k]); }
+    gl.activeTexture(gl.TEXTURE7); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); put(T.C[0]); put(T.C[1]); if (lock || clip || (medium.transparency > 0 || medium.soft > 0)) put(T.org); if (clip) put(T.sel, clip); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pm);
     soak(); shown = false; show([0, 0, W, H]); done();
   }
 
@@ -624,7 +624,7 @@ void main() {
   function begin(layerObj, w, h, specId, maps = [], sel = null, set = null, swatch = null) {
     if (!ok || gl.isContextLost()) return false;
     ensure(w, h);
-    if (layer !== layerObj) medium = wcMediumParams(set?.medium);
+    if (layer !== layerObj) medium = {...wcMediumParams(set?.medium),soft:set?.material?.soft||0};
     if (layer !== layerObj) { clearState(); layer = layerObj; clip = sel; version++; clk = tickN = 0; lastDep = -1e9; unpark(); lay(); }
     else if (!wet) { flush(); clk += Math.max(0, Math.floor((performance.now() - last) * 0.06)); tickN = clk; }
     last = performance.now();
@@ -639,7 +639,9 @@ void main() {
     }
     studioTip = replaceMaterial(studioTip,set?.material?.tip);
     studioPaper = replaceMaterial(studioPaper,set?.material?.paper);
-    medium = {...wcMediumParams(set?.medium),spectral:!!set?.spectral,relief:paperRelief(set?.material?.paper)};
+    // Native splatter stamps contain many drops, each much smaller than the tip.
+    medium = {...wcMediumParams(set?.medium), spectral:!!set?.spectral, soft:set?.material?.soft||0, strength:set?.material?.strength??100, radius:0,
+      dropScale:specId==='splatter' && !studioTip ? .14 : 1, relief:paperRelief(set?.material?.paper)};
     const excess = Math.max(0,medium.sediment-0.5);
     const limit = 0.34;
     if (excess) medium.sediment=0.5+limit*(1-Math.exp(-excess/limit));
@@ -668,6 +670,7 @@ void main() {
   function curve(c, size, p0, p1, az0, az1, rgb, wat, flw = 1, at = null, tail = false, k0 = 1, k1 = 1, R = null, v0 = 0, v1 = 0) {
     if (!ok || !layer) return;
     if (!pend || at == null || pend.at !== at) { flush(); tickN = Math.max(tickN, clk) + 1; pend = { at, tick: tickN, tail, L: [] }; }
+    if (medium.soft) medium.radius=ProcGen.liveRadius(size*medium.dropScale,medium.soft);
     held = null; ink = rgb; water = wat ?? 1; flow = flw; wet = true;
     pend.L.push({ c, a: [rad(size * k0, p0, R, v0) * 2, wet1(p0, R, v0) * k0, 0, az0], b: [rad(size * k1, p1, R, v1) * 2, wet1(p1, R, v1) * k1, 0, az0 + Math.atan2(Math.sin(az1 - az0), Math.cos(az1 - az0))] });
   }
@@ -806,9 +809,17 @@ void main() {
     }
     gl.disable(gl.SCISSOR_TEST); shown = false;
   }
+  function feather(q,preview) {
+    if (!pr.feather) pr.feather=ProcGen.liveFeather(gl,fs=>prog(FULL,HEAD+fs),
+      (n,fmt)=>image(fmt,n,n),t=>fbo([t]),false);
+    gl.bindVertexArray(vaoFull);
+    pr.feather({rect:q,base:T.org,clip:clip?T.sel:null,lock,amount:1-medium.transparency,strength:medium.strength,
+      radius:medium.radius,output:preview?T.f.O:T.f.X,preview,input:{width:W,height:H,texture:cur('C')}});
+  }
   function show(q = area(bbox)) {
     if (shown || !T) return; if (q[2] <= 0 || q[3] <= 0) return;
-    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q); pass(pr.out, T.f.O, { uC: cur('C'), uOrg: lock || clip || medium.transparency > 0 ? T.org : cur('C'), uSel: clip ? T.sel : cur('C') }, u => { gl.uniform1f(u.uCoat, 1-medium.transparency); gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1i(u.uUse, clip ? 1 : 0); }); gl.disable(gl.SCISSOR_TEST); shown = true;
+    if (medium.radius) { feather(q,true); shown=true; return; }
+    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q); pass(pr.out, T.f.O, { uC: cur('C'), uOrg: lock || clip || (medium.transparency > 0 || medium.soft > 0) ? T.org : cur('C'), uSel: clip ? T.sel : cur('C') }, u => { gl.uniform1f(u.uCoat, 1-medium.transparency); gl.uniform1i(u.uLock, lock ? 1 : 0); gl.uniform1i(u.uUse, clip ? 1 : 0); }); gl.disable(gl.SCISSOR_TEST); shown = true;
   }
   const done = () => { gl.bindVertexArray(null); gl.activeTexture(gl.TEXTURE0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); };
 
@@ -848,7 +859,9 @@ void main() {
     if (!layer) return null;
     if (!ok || !gl || gl.isContextLost()) throw new Error('GPU 를 읽을 수 없어 마르지 않은 물감을 넣지 못했어요');
     flush(); const [x, y, w, h] = area(bbox); if (!(w > 0 && h > 0)) return null;
-    paint(false); shown = false; show(); gl.bindFramebuffer(gl.FRAMEBUFFER, T.f.C[T.i.C]); const px = new Uint8Array(w * h * 4); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); done();
+    paint(false); shown = false; show();
+    if (medium.radius) feather([x,y,w,h],false);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, medium.radius ? T.f.X : T.f.C[T.i.C]); const px = new Uint8Array(w * h * 4); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); done();
     const rect = { x, y, w, h }, before = get(layer, rect), S = clip ? clip.getContext('2d').getImageData(x, y, w, h).data : null, out = new ImageData(new Uint8ClampedArray(before.data), w, h), d = out.data;
     for (let i = 0; i < px.length; i += 4) {
       let a = alphaLock ? d[i + 3] : px[i + 3];
@@ -864,6 +877,6 @@ void main() {
   return {
     init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, setWater, waterOf,
     begin,
-    get translucent() { return medium.transparency > 0; }, get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
+    tuned, get translucent() { return (medium.transparency > 0 || medium.soft > 0); }, get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
   };
 })();

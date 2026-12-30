@@ -160,9 +160,9 @@ const VecTool = {
       bbox: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, dirty: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }, lx: pt.x, ly: pt.y, sx: pt.x, sy: pt.y, sp: p0, raw: [pt], pSum: p, pN: 1, shape: null, stillT: null, anchor: null, startTime: performance.now(), dist: 0, dabs: [],
       slop: { d: 0, x: pt.x, y: pt.y, t: now }, sAlt: tilt?.alt ?? null, az: tilt?.azF ?? null, v: .05, at: { x: pt.x, y: pt.y, tilt } };
     wctx.globalCompositeOperation = 'copy'; wctx.globalAlpha = 1; wctx.drawImage(L.canvas, 0, 0); wctx.globalCompositeOperation = 'source-over';
-    if (o.tipGeometry || o.sharedTip || o.sharedTex) {
+    if (ProcGen.activeGeometry(o.tipGeometry) || o.sharedTip || o.sharedTex) {
       const src = BrushShelf.canvas(o.sharedTip);
-      const tip = ProcGen.fitTip(o.tipGeometry,src,o.tipFit) || src, grain = BrushShelf.canvas(o.sharedTex);
+      const tip = ProcGen.fitTip(ProcGen.activeGeometry(o.tipGeometry),src,o.tipFit) || src, grain = BrushShelf.canvas(o.sharedTex);
       if (tip || grain) {
         const tile = mk(64,64), x = tile.getContext('2d');
         if (tip) x.drawImage(tip,0,0,64,64);
@@ -268,7 +268,8 @@ const VecTool = {
     fold.append(geometry); box.append(fold);
     const edge = document.createElement('div');
     box.insertBefore(edge,fold);
-    ProcGen.geometryPicker(geometry,o.tipGeometry,key => { this.setOpt('tipGeometry',key); this.settings(); },edge);
+    ProcGen.geometryPicker(geometry,o.tipGeometry,key => { this.setOpt('tipGeometry',key); this.settings(); },edge,
+      ()=>({tip:BrushShelf.canvas(o.sharedTip)||ProcGen.geometry('circle'),fit:o.tipFit}));
     if (o.tipGeometry && o.tipGeometry.key !== 'original' && o.sharedTip) {
       const fit = document.createElement('label');
       ProcGen.fitPicker(fit,o.tipFit,value => this.setOpt('tipFit',value));

@@ -321,7 +321,7 @@ function tipFor(tip, size) {
   return t;
 }
 
-const usesCalcTip = b => !!(b && b.tipCalc && !b.tipName && !b.tipGeometry);
+const usesCalcTip = b => !!(b && b.tipCalc && !b.tipName && !ProcGen.activeGeometry(b.tipGeometry));
 
 function calcTipCanvas(tip, size, k) {
   const S = size <= 32 ? 64 : size <= 96 ? 128 : 256, q = Math.round(Math.log(Math.abs(k)) * 50), key = S + '|' + q, m = tip._calc || (tip._calc = new Map());
@@ -478,7 +478,7 @@ function dab(st, x, y, p, tiltInfo) {
   st.pdx = x; st.pdy = y; st.k = (st.k ?? -1) + 1;
   const b = st.brush, g = st.frg;
   if (st.oilr) {
-    const q = Oil.pose(b.oil, st.size, p, st.ptype === 'pen', tiltInfo && tiltInfo.alt, tiltInfo && tiltInfo.azF, st.vAt || 0, st.dyn), rot = b.angle || 0, r = q.size / 2 + 3;
+    const q = Oil.pose(b.oil, st.size, p, st.ptype === 'pen', tiltInfo && tiltInfo.alt, tiltInfo && tiltInfo.azF, st.vAt || 0, st.dyn), rot = b.angle || 0, r = q.size / 2 + 3 + ProcGen.liveRadius(st.size,b.tipGeometry?.soft||0);
     st.stepSize = q.size; growBox(st, x, y, r); Oil.add({ b: 0, x, y, size: q.size, press: q.press, alt: q.alt, az: q.az, rot, flip: false });
     if (st.sym) { mirrorPoints(st.sym, x, y, q.az).forEach((m, i) => { growBox(st, m.x, m.y, r); Oil.add({ b: i + 1, x: m.x, y: m.y, size: q.size, press: q.press, alt: q.alt, az: m.a, ax: m.flip ? -m.a - 2 * q.az : 2 * q.az - m.a, rot, flip: m.flip }); }); }
     return;
@@ -775,7 +775,7 @@ function strokeTo(st, x, y, p, tiltInfo) {
   flushFirst(st);
 
   const spacing = st.mode === 'smudge' ? (st.brush.smudgeSpacing ?? st.brush.spacing) : st.brush.spacing;
-  const stepAt = pp => st.oilr ? Math.max(1, (st.stepSize ?? st.size) * Oil.spacing(st.size)) : Math.max(st.minStep || 0.35, (st.frg && st.stepSize != null ? st.stepSize : dabParams(st, pp, null).size) * spacing * (st.brush.spacingK || 1) * (st.brush.atelier ? st.brush.aspect || 1 : 1));
+  const stepAt = pp => st.oilr ? Math.max(st.hairStep < 1 ? .5 : 1, (st.stepSize ?? st.size) * Oil.spacing(st.size) * st.hairStep) : Math.max(st.minStep || 0.35, (st.frg && st.stepSize != null ? st.stepSize : dabParams(st, pp, null).size) * spacing * (st.brush.spacingK || 1) * (st.brush.atelier ? st.brush.aspect || 1 : 1));
 
   let since = st.carry, traveled = 0, step = stepAt(st.lp);
   const t0 = st.dd && st.dd.t && tiltInfo ? st.lt : null;
@@ -843,7 +843,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   if (typeof PaintInside !== 'undefined' && PaintInside.on && mode !== 'smudge' && !L.isMask) { const r = PaintInside.clip(pt); if (r === false) return; if (r) sel = r; }
   if (oil) mode = 'paint';
 
-  if (typeof LiveWC !== 'undefined' && LiveWC.layer && (mode !== 'live' || LiveWC.layer !== L || LiveWC.clip !== sel || LiveWC.translucent || settings.wcMedium?.transparency > 0)) liveBake();
+  if (typeof LiveWC !== 'undefined' && LiveWC.layer && (mode !== 'live' || LiveWC.layer !== L || LiveWC.clip !== sel || LiveWC.translucent || ProcGen.activeGeometry(b.tipGeometry)?.soft > 0 || settings.wcMedium?.transparency > 0)) liveBake();
   if (mode === 'live') {
     const continuing = typeof LiveWC !== 'undefined' && LiveWC.layer === L;
     if (typeof LiveWC !== 'undefined' && LiveWC.ok && !LiveWC.ready(b.wc)) { LiveWC.prepare(b.wc).catch(err => toast(err.message)); return toast('수채 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
@@ -900,7 +900,8 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   else if (oil) {
     const n = symCount(stroke.sym);
     stroke.oilMedium = Oil.medium(oilSet(b).medium);
-    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
+    stroke.hairStep = HairLab.stride(HairLab.config(b));
+    stroke.oilr = Oil.begin(L, doc.w, doc.h, { kind: b.oil, size:stroke.size, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
     if (!stroke.oilr) { stroke = null; return toast('유화를 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
   }
   else if (rib) {
@@ -2661,7 +2662,7 @@ function syncSliders() { if (typeof BrushLib !== 'undefined') { const b = brushB
 
   const fb = brushById(c.brushId), fr = usesBrushFlow(tool, fb), levels = strokeLevels(tool, fb, c), v = fr ? levels.flow : levels.opacity;
 
-  const lab = tool === 'smudge' ? '강도' : (fr || tool === 'live') ? '흐름' : '불투명도', os = $('opacitySlider');
+  const lab = tool === 'smudge' ? '강도' : (tool === 'live' && !!fb.wc) ? '물감량' : (fr || tool === 'live') ? '흐름' : '불투명도', os = $('opacitySlider');
   os.dataset.label = lab; os.title = lab; os.setAttribute('aria-label', lab); $('opacityLab').textContent = lab;
   $('opacitySlider').querySelector('.fill').style.height = (v * 100) + '%';
   $('opacitySlider').querySelector('.val').textContent = Math.round(v * 100) + '%';
@@ -2669,7 +2670,7 @@ function syncSliders() { if (typeof BrushLib !== 'undefined') { const b = brushB
 
   if (fb.vec) fb.stream = VecTool.opts(fb).smoothing;
   if (window.syncInner) syncInner();
-  const live = tool === 'live', wc = live && !!fb.wc, oil = live && !!fb.oil, l3 = wc ? '물 흐름' : oil ? '페인트 혼합' : '스무딩', sm = wc ? settings.water ?? 0.6 : oil ? settings.oilMix ?? 0.5 : clamp(fb.stream || 0, 0, 1), ss = $('smoothSlider');
+  const live = tool === 'live', wc = live && !!fb.wc, oil = live && !!fb.oil, l3 = wc ? '물의 양' : oil ? '페인트 혼합' : '스무딩', sm = wc ? settings.water ?? 0.6 : oil ? settings.oilMix ?? 0.5 : clamp(fb.stream || 0, 0, 1), ss = $('smoothSlider');
   ss.dataset.label = l3; ss.title = l3; $('smoothLab').textContent = l3;
   if (wc && typeof LiveWC !== 'undefined') LiveWC.prepare(fb.wc).then(() => setTimeout(warmLive, 60, fb)).catch(err => toast(err.message));
   if (oil) Oil.prepare(fb.oil).then(() => setTimeout(warmLive, 60, fb)).catch(err => toast(err.message));
@@ -2784,7 +2785,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.23';
+const APP_VERSION = '0.1.24';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -2849,7 +2850,13 @@ function setBrushValue(b, k, v) {
   if (k === 'stream' && b.atelier) b.smoothing = v * 100;
   const key = overrideKey(b); brushOverrides[key] = { ...(brushOverrides[key] || {}), [k]: v }; store.save('brushes', brushOverrides);
 }
+$('liveShape').onclick=()=>{
+  togglePanel('panelBrushSet');
+  const fold=$('shapeMaterial'); fold.open=true;
+  requestAnimationFrame(()=>fold.scrollIntoView({block:'start'}));
+};
 function buildBrushList() {
+  $('liveShape').classList.toggle('hidden',tool!=='live');
   if (typeof VecTool !== 'undefined' && VecTool.panels()) return;
   const cur = T().brushId;
   const list = $('brushList'); list.innerHTML = '';
@@ -2951,13 +2958,31 @@ const TEX_LABEL = { paper: '종이', noise: '노이즈', canvas: '캔버스 천'
 
 function applyAtelierLook(b, tipOnly = false) {
   const f = b._file; if (!f) return;
-  const selected = (b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null);
+  const selected = b.builtin === 'procgen' && f.shape && b.tipName === f.presetTip
+    ? f.shape : (b.tipName?.startsWith('saved:') ? BrushShelf.canvas(b.tipName) : b.tipName === 'png' ? b.pngTip && BrushIO.maskRecordToCanvas(b.pngTip) : b.tipName && b.tipName !== 'round' ? ProcGen.tip(b.tipName, 7) : null);
   const src = b.tipName === undefined ? (b.tipCalc ? null : f.shape || b._nativeTip) : selected;
-  const original = b.tipGeometry?.key === 'original';
+  const geometry = ProcGen.activeGeometry(b.tipGeometry);
+  const original = geometry?.key === 'original';
   const originalTip = original && b.tipName === undefined
     ? f.shape || b._nativeTip || (Number.isFinite(b.hard) ? baseTip({...b,shape:null}) : null)
     : src;
-  const outline = ProcGen.fitTip(b.tipGeometry,originalTip,b.tipFit);
+  // A procedural round pixel brush already has a radial fade. Adjust its
+  // hardness once rather than multiplying two falloffs on the same edge.
+  const radial = original && b.hard > .15 && !b.atelier && !b.oil && !b.wc && !b.rib &&
+    (b.tipName === 'round' || (b.tipName === undefined && !f.shape)) && Number.isFinite(b.hard);
+  let outline = radial ? baseTip({...b,shape:null,
+    hard:b.hard - (b.hard-.15)*b.tipGeometry.soft/100}) :
+    ProcGen.fitTip(geometry,originalTip,b.tipFit);
+  if (radial && geometry.strength < 100) {
+    const raw = baseTip({...b,shape:null});
+    const blended = mk(raw.width,raw.height), ctx=blended.getContext('2d');
+    ctx.globalAlpha=1-geometry.strength/100;
+    ctx.drawImage(raw,0,0);
+    ctx.globalCompositeOperation='lighter';
+    ctx.globalAlpha=geometry.strength/100;
+    ctx.drawImage(outline,0,0);
+    outline=blended;
+  }
   const tip = outline || selected;
   if (!outline && b.tipName === undefined) Object.assign(b, { shape: f.shape, tipRawMask: f.tipRawMask, tipW: f.tipW, tipH: f.tipH });
   else if (!tip) Object.assign(b, { shape: null, tipRawMask: null, tipW: undefined, tipH: undefined });
@@ -3017,7 +3042,7 @@ const BrushShelf = (() => {
   }
   function restore(b) {
     const o = brushOverrides[b.id] || {};
-    if (!b._file) b._file = {shape:b.origShape || b.shape,grainTex:b.origGrain || b.grainTex,tipRawMask:b.tipRawMask,tipW:b.tipW,tipH:b.tipH};
+    if (!b._file) b._file = {presetTip:b.tipName,shape:b.origShape || b.shape,grainTex:b.origGrain || b.grainTex,tipRawMask:b.tipRawMask,tipW:b.tipW,tipH:b.tipH};
     if (!b.custom) {
       if (!("tipFit" in o) && !("tipGeometry" in o) && !("tipName" in o) && !("texName" in o)) return;
       if ('tipFit' in o) b.tipFit = o.tipFit;
@@ -3029,16 +3054,27 @@ const BrushShelf = (() => {
   }
   const liveCache = new WeakMap();
   function live(b) {
-    const src = b.tipGeometry || b.tipName ? b.shape || ProcGen.tip('round',7) : null;
+    const geometry=ProcGen.activeGeometry(b.tipGeometry);
+    const strength=Number.isFinite(b.tipGeometry?.strength) ? clamp(b.tipGeometry.strength,0,100) : 100;
+    const soft = (b.wc || b.oil) && strength ? geometry?.soft || 0 : 0;
+    const native = soft && b.tipGeometry.key === 'original' && b.tipName === undefined;
+    const src = native ? null : geometry || b.tipName ? b.shape || ProcGen.tip('round',7) : null;
     const grain = b.texName ? b.grainTex : null;
     const depth = b.grainDepth ?? 0.7, scale = b.grainScale || 1;
     const prev = liveCache.get(b);
-    if (prev && prev.src === src && prev.grain === grain && prev.depth === depth && prev.scale === scale && prev.texName === b.texName) return prev;
-    const result = { src,grain,depth,scale,texName:b.texName };
+    if (prev && prev.src === src && prev.soft === soft && prev.strength === strength && prev.grain === grain && prev.depth === depth && prev.scale === scale && prev.texName === b.texName) return prev;
+    const result = { src,grain,depth,scale,texName:b.texName,soft,strength };
     if (src) {
+      // Build the unfeathered stamp. The final stroke receives softness once.
+      let stamp = src;
+      if (soft) {
+        const raw = {...b,tipGeometry:b.tipGeometry.key==='original' ? null : {...b.tipGeometry,soft:0}};
+        applyAtelierLook(raw,true);
+        stamp = raw.shape || ProcGen.tip('round',7);
+      }
       const c = mk(512,512), ctx = c.getContext('2d');
       ctx.fillStyle = 'black'; ctx.fillRect(0,0,512,512);
-      ctx.drawImage(src,0,0,512,512);
+      ctx.drawImage(stamp,0,0,512,512);
       result.tip = c;
     }
     if (grain || b.texName === '') {
@@ -3078,7 +3114,7 @@ const BrushShelf = (() => {
       else if (b.wc) path = !tip ? 'paper/mat_gem_3' : WC_SPECS[b.wc].stamp ? 'stamp/' + WC_SPECS[b.wc].stamp : null;
       else if (!tip && b.rib !== 'pen') path = 'sketch/' + (b.rib === 'pencil' ? 'pencil_s2-50_30b' : 'marker_4');
       if (path) {
-        const response = await fetch('assets/studio/' + path + '.png');
+        const response = await BrushPack.asset('assets/studio/' + path + '.png');
         if (!response.ok) throw Error('missing material');
         return BrushIO.imageToMask(await response.blob(),tip ? 'shape' : 'grain');
       }
@@ -3111,6 +3147,35 @@ const BrushShelf = (() => {
   }
   return {load,canvas,save,options,restore,live,source,librarySource,nativeTip,importItems,exportItems:()=>[...items.values()]};
 })();
+
+async function edgePreviewSource(b) {
+  // Resolve a clean copy once. Never feed an already softened mask back into the slider.
+  const live=!!(b.oil || b.wc), native=b.tipName===undefined;
+  const raw={...b,tipGeometry:null};
+  if (raw._file) applyAtelierLook(raw,true);
+  let tip=raw.shape;
+  if (native && (live || b.rib)) {
+    tip=b._nativeTip || await BrushShelf.source({...raw,shape:null},'tip');
+  } else if (native && b.atelier && !b._loaded) {
+    tip=await BrushShelf.librarySource(raw,'tip');
+  }
+  const round=!tip && !b.atelier && !live && !b.rib && b.hard>.15;
+  tip ||= baseTip({...raw,shape:null,hard:Number.isFinite(b.hard)?b.hard:1});
+  const radial=round ? g=>{
+    const copy={...raw,tipGeometry:g,_file:raw._file||{shape:null}};
+    applyAtelierLook(copy,true);
+    return copy.shape || tip;
+  } : null;
+  const hair=live ? await HairView.prepare(b,native ? tip : null) : null;
+  if (Math.max(tip.width,tip.height)>256) {
+    const scale=256/Math.max(tip.width,tip.height);
+    const small=mk(Math.max(1,Math.round(tip.width*scale)),Math.max(1,Math.round(tip.height*scale)));
+    const ctx=small.getContext('2d');
+    ctx.imageSmoothingQuality='high';ctx.drawImage(tip,0,0,small.width,small.height);
+    tip=small;
+  }
+  return {tip,radial,hair,native,fit:b.tipFit,live,dropScale:native && b.wc==='splatter'?.14:1};
+}
 
 function buildShapePicker(b) {
   const tipSel = $('bsTip'), texSel = $('bsTex');
@@ -3146,7 +3211,7 @@ function buildShapePicker(b) {
     await persist();
     requestRender();
   });
-  ProcGen.geometryPicker($('bsGeometry'), b.tipGeometry, async key => {
+  const refreshPreview = ProcGen.geometryPicker($('bsGeometry'), b.tipGeometry, async key => {
     if (b.atelier && !b._loaded) await AtelierLib.ensure(b);
     if (!b._file) BrushShelf.restore(b);
     if (key && !b._nativeTip && (b.oil || b.wc || b.rib)) await BrushShelf.nativeTip(b);
@@ -3155,7 +3220,8 @@ function buildShapePicker(b) {
     applyAtelierLook(b,true);
     await persist();
     requestRender();
-  },$('bsTipEdge'));
+  },$('bsTipEdge'),()=>edgePreviewSource(b),$('bsPreview'));
+  HairLab.watch(refreshPreview);
   const pickPng = kind => new Promise(resolve => {
     const input = $('filePng'); input.value = '';
     input.oncancel = () => resolve(null);
@@ -3209,8 +3275,8 @@ function buildShapePicker(b) {
 
 
   if (typeof BrushIcons !== 'undefined') BrushIcons.sync(b);
-  $('bsGrainDepth').oninput = e => { setBrushValue(b, 'grainDepth', parseFloat(e.target.value)); if (b.atelier) b.texDepth = b.grainDepth; tipCache.clear(); grainCache.clear(); };
-  $('bsGrainScale').oninput = e => { setBrushValue(b, 'grainScale', parseFloat(e.target.value)); tipCache.clear(); grainCache.clear(); };
+  $('bsGrainDepth').oninput = e => { setBrushValue(b, 'grainDepth', parseFloat(e.target.value)); if (b.atelier) b.texDepth = b.grainDepth; tipCache.clear(); grainCache.clear();refreshPreview(); };
+  $('bsGrainScale').oninput = e => { setBrushValue(b, 'grainScale', parseFloat(e.target.value)); tipCache.clear(); grainCache.clear();refreshPreview(); };
 }
 const brushSaveT = new Map();
 function saveCustomBrushSoon(b, immediate = false) {
@@ -3979,11 +4045,6 @@ const wcGravityVector = (() => {
   };
 })();
 
-$('optWater').oninput = e => {
-  settings.water = Number(e.target.value) / 100; if (tool === 'live') rememberBrush(); syncSliders();
-  syncLiveOptions();
-  saveSettings();
-};
 // Moisture belongs to the current layer and editing session, never to a brush preset.
 function changeMoisture(oil, dry) {
   if (stroke) return toast('획을 먼저 마쳐 주세요.');
@@ -4070,9 +4131,6 @@ function syncLiveOptions() {
     }
   }
   $('optOilFiber').value = os.fiber ? '1' : '0'; $('optOilFiber').disabled = !lb.oil;
-  const water = Math.round((settings.water ?? 0.6) * 100);
-  $('optWater').value = water;
-  $('optWaterVal').textContent = water + '%';
   const mix = Math.round((settings.oilMix ?? 0.5) * 100);
   $('optOilMix').value = mix;
   $('optOilMixVal').textContent = mix + '%';

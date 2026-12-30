@@ -23,7 +23,7 @@ test('turn follows short arc and damps with distance',()=>{
  assert.ok(m.uy>.99);
 });
 test('separate bundle paths do not mutate shared geometry',()=>{
- const p=lab.config({id:'x'}),q={c:[0,0,10,0,20,0,30,0],a:[40,.5],b:[40,1]};
+ const p={...lab.config({id:'x'}),layout:'line'},q={c:[0,0,10,0,20,0,30,0],a:[40,.5],b:[40,1]};
  const a=lab.path({hair:{index:0}},q,p),b=lab.path({hair:{index:8}},q,p);
  assert.ok(a.c[7]<0&&b.c[7]>0);
  assert.equal(q.c[7],0);assert.equal(q.a[0],40);

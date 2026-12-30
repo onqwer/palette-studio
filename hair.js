@@ -9,7 +9,10 @@ const HairLab=(()=>{
  ['oil-flat','물리 평붓','flat',12,67,78,36,37],
  ['oil-filbert','물리 필버트','filbert',10,55,66,54,55],
  ['oil-flat','팔레트 나이프','knife',1,100,0,0,100]];
- const fields=[['count','붓모 다발 수',3,16],['spring','탄성'],['spread','벌어짐'],['bend','휘어짐'],['clump','뭉침']];
+ const fields=[['count','붓모 다발 수',3,16],['thick','다발 굵기',3,50],['spring','탄성'],['spread','벌어짐'],['bend','휘어짐'],['clump','뭉침']];
+ // 'own' is the head each brush was designed with; the others replace it.
+ const layouts=[['own','브러시 기본'],['round','원형'],['oval','타원형'],['line','일렬'],['split','갈라짐'],['random','불규칙']];
+ const native=p=>(p.shape==='split'?.58+p.clump*.012:.68+p.clump*.015)/p.count;
  function add(list,register){
   for(const [id,name,shape,count,spring,spread,bend,clump] of presets){
    const b=list.find(x=>x.id===id);if(!b)continue;
@@ -17,27 +20,43 @@ const HairLab=(()=>{
   }
  }
  function config(b){
-  const p={enabled:false,shape:b.wc||b.oil,count:9,spring:55,spread:60,bend:50,clump:45,...b.physics,...settings.hair?.[b.id]};
-  for(const [k,,min=0,max=100] of fields)p[k]=Math.round(Math.max(min,Math.min(max,Number(p[k])||0)));
+  const base={enabled:false,shape:b.wc||b.oil,count:9,spring:55,spread:60,bend:50,clump:45,...b.physics},saved=settings.hair?.[b.id];
+  const p={...base,...saved};
+  if(!layouts.some(([k])=>k===p.layout))p.layout='own';
+  // Up to 0.1.23 clump and count also set the thickness. Keep that look once.
+  // Those saves hold every field, so they are recognised by the shape.
+  p.usual=100*native(base);p.rest=base.clump;p.lanes=base.count;
+  if(saved?.shape&&saved.thick==null){p.thick=Math.max(3,Math.min(50,100*native(p)));p.clump=base.clump}
+  // Until the slider is touched, each arrangement starts from a thickness that suits it.
+  if(p.thick!=null)p.thick=Math.max(3,Math.min(50,Number(p.thick)||p.usual));
+  p.thick??=p.layout==='own'?p.usual:['line','split'].includes(p.layout)?140/base.count:84/Math.sqrt(base.count);
+  for(const [k,,min=0,max=100] of fields)if(k!=='thick')p[k]=Math.round(Math.max(min,Math.min(max,Number(p[k])||0)));
   return p
  }
  function show(b){
   const host=$('hairMenu');host.classList.toggle('hidden',tool!=='live'||!(b.wc||b.oil));
   if(host.classList.contains('hidden'))return;
   const p=config(b),knife=p.shape==='knife',box=$('hairFields');
-  const save=()=>{(settings.hair??={})[b.id]={...p};saveSettings()};
-  $('hairOn').checked=p.enabled;$('hairOn').onchange=e=>{p.enabled=e.target.checked;save();show(b)};
+  const save=k=>{(settings.hair??={})[b.id]={...settings.hair[b.id],[k]:p[k]};saveSettings();changed()};
+  $('hairOn').checked=p.enabled;$('hairOn').onchange=e=>{p.enabled=e.target.checked;save('enabled');buildBrushList()};
   $('hairToggle').hidden=knife;host.querySelector('summary').textContent=knife?'나이프 · 안료 혼합':'붓모 물리 · 안료 혼합';
   $('pigmentOn').checked=settings.spectral!==false;
   $('pigmentOn').onchange=e=>{settings.spectral=e.target.checked;saveSettings()};
   box.replaceChildren();
+  if(p.enabled&&!knife){
+   const row=document.createElement('label'),pick=document.createElement('select');
+   row.append('다발 배치 ',pick);pick.id='hair-layout';
+   for(const [k,label] of layouts)pick.add(new Option(label,k));
+   pick.value=p.layout;pick.onchange=()=>{p.layout=pick.value;save('layout');show(b)};
+   box.append(row)
+  }
   if(p.enabled&&!knife)for(const [k,label,min=0,max=100] of fields){
    const row=document.createElement('label');row.className='paint-range';
    row.innerHTML=label+' <span></span><input type="range" id="hair-'+k+'" min="'+min+'" max="'+max+'">';
    const input=row.lastChild;input.value=p[k];const update=()=>row.querySelector('span').textContent=input.value+(k==='count'?'':'%');
-   input.oninput=()=>{p[k]=+input.value;update();save()};update();box.append(row)
+   input.oninput=()=>{p[k]=+input.value;update();save(k)};update();box.append(row)
   }
-  $('hairReset').onclick=()=>{if(settings.hair)delete settings.hair[b.id];saveSettings();show(b)}
+  $('hairReset').onclick=()=>{if(settings.hair)delete settings.hair[b.id];saveSettings();buildBrushList()}
  }
  function advance(state,p,x,y,size,press){
   const dx=x-(state.x??x),dy=y-(state.y??y),len=Math.hypot(dx,dy);
@@ -52,11 +71,94 @@ const HairLab=(()=>{
   const lag=size*.13*p.bend/100*(1-.6*p.spring/100)*press;
   return {ux,uy,width,lag}
  }
+ // Unit positions of the bundles: u runs forward, v sideways, k scales thickness.
+ const spots=new Map();
+ function arrange(layout,n){
+  const key=layout+n;
+  if(spots.has(key))return spots.get(key);
+  let list;
+  if(layout==='round'||layout==='oval'){
+   const flat=layout==='oval'?.42:1,edge=1-.6/Math.sqrt(n);
+   list=Array.from({length:n},(_,i)=>{
+    const r=Math.sqrt((i+.5)/n)*edge,a=i*2.399963;
+    return {u:r*Math.cos(a)*flat,v:r*Math.sin(a),k:1}
+   })
+  }else if(layout==='random'){
+   // Fixed seed: the arrangement belongs to the brush and must not change per stroke.
+   let s=20011+n;const next=()=>(s=s*48271%2147483647)/2147483647;
+   list=[];
+   while(list.length<n){
+    let best,far=-1;
+    for(let c=0;c<4;c++){
+     const r=Math.sqrt(next())*.88,a=next()*2*Math.PI,q={u:r*Math.cos(a),v:r*Math.sin(a)};
+     const d=Math.min(9,...list.map(o=>Math.hypot(o.u-q.u,o.v-q.v)));
+     if(d>far){far=d;best=q}
+    }
+    list.push({...best,k:.6+.8*next()})
+   }
+  }else list=Array.from({length:n},(_,i)=>{
+   const f=(i+.5)*2/n-1,split=layout==='split',stagger=Math.sin(i*17+1);
+   return {u:0,v:f,k:split?(1+.32*stagger)*(.65+.35*Math.sqrt(1-f*f)):1,
+    jitter:stagger*(split?.64:.27)/n,gap:split?Math.sign(f)*.10:0,split}
+  });
+  // Clump draws each bundle towards the middle of its two nearest neighbours.
+  const free=new Set(list);
+  for(const a of list){
+   if(!free.has(a))continue;
+   const near=[...free].sort((b,c)=>Math.hypot(a.u-b.u,a.v-b.v)-Math.hypot(a.u-c.u,a.v-c.v)).slice(0,3);
+   const gu=near.reduce((s,q)=>s+q.u,0)/near.length,gv=near.reduce((s,q)=>s+q.v,0)/near.length;
+   for(const q of near){q.gu=gu;q.gv=gv;free.delete(q)}
+  }
+  spots.set(key,list);
+  return list
+ }
+ // Clump at its default leaves the bundles where they are; above it they gather.
+ const gather=p=>Math.max(0,p.clump-p.rest)/Math.max(1,100-p.rest)*.8;
+ // One bundle in units of the brush size: back = behind the handle, d = diameter.
+ function place(p,index,width,lag){
+  const s=arrange(p.layout,p.count)[index],pull=gather(p);
+  return {back:lag*(1+Math.sin(index*17+1)*.42)-width*.5*(s.u+(s.gu-s.u)*pull),
+   side:width*.5*(s.v+(s.gv-s.v)*pull+(s.jitter||0)*(1-p.rest/100)+(s.gap||0)),
+   d:p.thick/100*s.k}
+ }
+ // Oil draws the whole head in one square, so the bundles are fitted inside it.
+ // turn = travel direction seen from the head, when the head keeps its own angle.
+ function cells(p,width,lag,turn=0){
+  const list=Array.from({length:p.count},(_,i)=>{
+   const m=place(p,i,width,0),drag=lag*(1+Math.sin(i*17+1)*.42);
+   // A real flat ferrule has some depth: stagger the row slightly.
+   if(p.layout==='line'||p.layout==='split')m.back+=width*.075*(i%3-1);
+   return {...m,back:m.back+drag*Math.cos(turn),side:m.side-drag*Math.sin(turn)}
+  });
+  const reach=Math.max(...list.map(c=>Math.max(Math.abs(c.back),Math.abs(c.side))+c.d/2));
+  const fit=Math.min(1,.5/reach);
+  return list.map(c=>({x:-c.back*fit,y:c.side*fit,r:c.d*fit/2}))
+ }
+ // Oil stamp spacing is made for a full-width tip. Thin bundles need closer stamps,
+ // otherwise each one leaves a dotted line.
+ const fill=p=>p.thick===p.usual&&p.count===p.lanes?1:p.thick*p.count/(p.usual*p.lanes);
+ const stride=p=>!p.enabled||p.shape==='knife'?1:Math.min(1,Math.max(.35,p.layout==='own'?p.thick/p.usual:p.thick/30));
+ // A flat, oval or split oil head is held at the pen's angle, so strokes along it are thin.
+ const held=p=>['line','oval','split'].includes(p.layout);
  function path(o,q,p){
+  if(p.layout==='own')return ownPath(o,q,p);
   const c=[],a=q.a.slice(),b=q.b.slice(),s=o.hair;
-  const index=s.index,n=p.count,f=(index+.5)*2/n-1;
-  const tip=p.shape==='flat'?1:Math.sqrt(1-f*f);
-  const stagger=Math.sin(index*17+1);
+  for(let i=0;i<4;i++){
+   const t=i/3,x=q.c[2*i],y=q.c[2*i+1],size=a[0]*(1-t)+b[0]*t,press=a[1]*(1-t)+b[1]*t;
+   if(s.angle==null)s.angle=Math.atan2(q.c[7]-q.c[1],q.c[6]-q.c[0]);
+   const {ux,uy,width,lag}=advance(s,p,x,y,size,press),m=place(p,s.index,width,size?lag/size:0);
+   c.push(x-ux*m.back*size-uy*m.side*size,y-uy*m.back*size+ux*m.side*size)
+  }
+  const d=place(p,s.index,1,0).d;
+  a[0]*=d;b[0]*=d;
+  return {c,a,b}
+ }
+ function ownPath(o,q,p){
+  const c=[],a=q.a.slice(),b=q.b.slice(),s=o.hair;
+  const index=s.index,n=p.count,pull=gather(p),lane=(index+.5)*2/n-1;
+  const mid=Math.floor(index/3)*3,size3=Math.min(3,n-mid),f=pull?lane+((mid+size3/2)*2/n-1-lane)*pull:lane;
+  const tip=p.shape==='flat'?1:Math.sqrt(1-lane*lane);
+  const stagger=Math.sin(index*17+1),loose=1-Math.min(p.clump,p.rest)/100;
   for(let i=0;i<4;i++){
    const t=i/3,x=q.c[2*i],y=q.c[2*i+1],size=a[0]*(1-t)+b[0]*t,press=a[1]*(1-t)+b[1]*t;
    if(s.angle==null)s.angle=Math.atan2(q.c[7]-q.c[1],q.c[6]-q.c[0]);
@@ -64,12 +166,15 @@ const HairLab=(()=>{
    // Round the leading and trailing caps without breaking joins between curves.
    const endShift=p.shape==='round'?size*.37*(1-tip):0;
    const along=lag*(1+stagger*.42)+endShift-(o.head?2*endShift*(1-t)**3:0);
-   const side=size*width*.5*(f+stagger*(p.shape==='split'?.64:.27)/n*(1-p.clump/100)+(p.shape==='split'?Math.sign(f)*.10:0));
+   const side=size*width*.5*(f+stagger*(p.shape==='split'?.64:.27)/n*loose*(1-pull)+(p.shape==='split'?Math.sign(lane)*.10:0));
    c.push(x-ux*along-uy*side,y-uy*along+ux*side)
   }
-  const radius=(p.shape==='split'?(.58+p.clump*.012)*(1+.32*stagger):.68+p.clump*.015)*(.65+.35*tip)/n;
+  const radius=p.thick/100*(p.shape==='split'?1+.32*stagger:1)*(.65+.35*tip);
   a[0]*=radius;b[0]*=radius;
   return {c,a,b}
  }
- return {add,config,show,advance,path}
+ // The open settings preview redraws when a bristle option changes.
+ let watcher=null;
+ const changed=()=>watcher?.();
+ return {add,config,show,advance,path,cells,stride,fill,gather,held,arrange,layouts,watch:f=>{watcher=f}}
 })();

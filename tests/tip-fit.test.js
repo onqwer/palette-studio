@@ -89,3 +89,34 @@ test('Custom tip rotation keeps proportions and fits the stamp',()=>{
   assert.equal(frame({key:'circle',w:100,h:100,angle:45}).fit,1);
   for (const key of ['diamond','hexagon']) assert.equal(frame(key).fit,1);
 });
+
+test('switchTip retains explicit strength including when soft is zero',()=>{
+  const gen=new Function('document',src+';return ProcGen;')({
+    createElement:()=>({getContext(){return (this.buf ||= canvas(this.width,this.height)).getContext();}})
+  });
+  // strength preserved alongside soft > 0
+  assert.deepEqual(gen.switchTip({key:'original',soft:60,strength:40},'diamond'),{key:'diamond',soft:60,strength:40});
+  // strength preserved when soft=0 (would previously collapse to plain string)
+  assert.deepEqual(gen.switchTip({key:'original',soft:0,strength:70},'circle'),{key:'circle',soft:0,strength:70});
+  // toggle back retains strength when soft=0
+  assert.deepEqual(gen.switchTip({key:'triangle',soft:0,strength:70}),{key:'original',soft:0,strength:70});
+  // no explicit strength with soft=0 still returns plain string
+  assert.equal(gen.switchTip({key:'oval',soft:0}),'');
+});
+
+test('fitTip original soft:100 with strength 0/50/100 interpolates alpha between unchanged and fully softened',()=>{
+  const c=canvas(11,11);
+  c.data.fill(255);
+  const orig=alpha(c);
+  const full=alpha(fit({key:'original',soft:100},c));
+  // omitting strength defaults to 100 — same result
+  assert.deepEqual(alpha(fit({key:'original',soft:100,strength:100},c)),full);
+  // strength:0 leaves every alpha pixel unchanged
+  assert.deepEqual(alpha(fit({key:'original',soft:100,strength:0},c)),orig);
+  // strength:50 is strictly between unchanged and fully softened
+  const half=alpha(fit({key:'original',soft:100,strength:50},c));
+  assert.ok(half.every((a,i)=>a>=full[i] && a<=orig[i]));
+  assert.ok(half.some((a,i)=>a>full[i] && a<orig[i]));
+  // source canvas is not modified
+  assert.deepEqual(alpha(c),orig);
+});
