@@ -15,6 +15,28 @@ const GalTree = {
     return out;
   },
   expired(all, now) { return all.filter(r => r.trashed && now - r.trashed > this.KEEP).map(r => r.id); },
+  // What goes when trashed items run out: each one and what sits in it, but not an item deleted
+  // later on its own (it keeps its own days left, and what is in it stays with it).
+  doomed(all, now) {
+    const out = new Set(this.expired(all, now));
+    for (let grew = true; grew;) { grew = false; for (const r of all) if (r.dir && out.has(r.dir) && !out.has(r.id) && !r.trashed) { out.add(r.id); grew = true; } }
+    return out;
+  },
+  // Folders that sit inside each other in a ring (two windows, an old backup) show nowhere.
+  // One folder per ring is named here so it can go back to the top level.
+  loops(all) {
+    const m = this.map(all), out = new Set(), done = new Set();
+    for (const r of all) {
+      const path = []; let x = r;
+      while (x && !done.has(x.id)) {
+        const at = path.indexOf(x);
+        if (at >= 0) { out.add(path.slice(at).map(p => String(p.id)).sort()[0]); break; }
+        path.push(x); x = this.parent(x, m);
+      }
+      for (const p of path) done.add(p.id);
+    }
+    return [...out];
+  },
   daysLeft: (r, now) => Math.max(0, Math.ceil((r.trashed + 30 * 864e5 - now) / 864e5)),
 
   canPut(all, ids, dir) { return !dir || !this.under(all, ids).has(dir); },
@@ -29,8 +51,10 @@ const Gallery = {
   get newDir() { return this.inTrash ? null : this.dir; },
 
   view(all) {
-    const old = GalTree.expired(all, Date.now());
-    if (old.length) { const gone = GalTree.under(all, old); all = all.filter(r => !gone.has(r.id)); this.erase([...gone]).catch(err => console.error('기한 지난 항목 지우기', err)); }
+    const ring = GalTree.loops(all);
+    if (ring.length) { all = all.map(r => ring.includes(r.id) ? (({ dir, ...x }) => x)(r) : r); this.edit(ring, r => { delete r.dir; }).catch(err => console.error('겹친 폴더 풀기', err)); }
+    const gone = GalTree.doomed(all, Date.now());
+    if (gone.size) { all = all.filter(r => !gone.has(r.id)); this.erase([...gone]).catch(err => console.error('기한 지난 항목 지우기', err)); }
     this.all = all; const m = GalTree.map(all), d = this.dir && m.get(this.dir);
     if (this.dir && (!d || GalTree.hidden(d, m))) this.dir = null;
     this.shown = this.inTrash ? GalTree.trash(all) : GalTree.list(all, this.dir);
@@ -95,12 +119,13 @@ const Gallery = {
   },
   async run(what, job) { try { await job(); } catch (err) { console.error(err); toast(`${what} 실패: ` + (err && err.message || err)); } this.picking = false; this.sel.clear(); return showGallery(); },
   leaveDoc(ids) {
-    if (doc && GalTree.under(this.all, ids).has(doc.id)) { doc = null; dirty = false; clearTimeout(autosaveT); clearTimeout(retryT); }
+    if (doc && GalTree.under(this.all, ids).has(doc.id)) { doc = null; dirty = false; clearTimeout(autosaveT); clearTimeout(retryT); store.save('lastDoc', null); }
   },
   trash(ids) { return this.run('삭제', async () => { const now = Date.now(); await this.edit(ids, r => { r.trashed = now; }); this.leaveDoc(ids); toast(`${ids.length}개를 삭제된 항목으로 옮겼어요`); }); },
 
   restore(ids) { return this.run('복원', async () => { const m = GalTree.map(this.all.map(r => ids.includes(r.id) ? { ...r, trashed: 0 } : r)); await this.edit(ids, r => { delete r.trashed; const p = r.dir && m.get(r.dir); if (r.dir && (!p || GalTree.hidden(p, m))) delete r.dir; }); toast(`${ids.length}개를 복원했어요`); }); },
-  erase(ids) { return idb('readwrite', st => { for (const id of ids) st.delete(id); }); },
+  // The save mark goes too, or a work put back later from an old backup would count as out of date.
+  async erase(ids) { await idb('readwrite', st => { for (const id of ids) st.delete(id); }); if (typeof DocGuard !== 'undefined') DocGuard.drop(ids); },
   purge(ids) {
     const gone = GalTree.under(this.all, ids), n = [...gone].filter(id => !this.all.find(r => r.id === id)?.folder).length;
     if (!confirm(`${n ? `작품 ${n}개를` : '빈 폴더를'} 영구히 삭제할까요? 되돌릴 수 없습니다.`)) return;
@@ -152,7 +177,7 @@ const Gallery = {
       const staged = await stageRecord(rec); swapRecord(rec, false, staged);
       try { return await job(); }
       finally {
-        doc = keep.doc; if (keep.last != null) store.save('lastDoc', keep.last);
+        doc = keep.doc; store.save('lastDoc', keep.last);
         if (doc) { allocBuffers(); selection = keep.selection; layerSeq = keep.layerSeq; viewM = keep.viewM; }
         history.undo = keep.undo; history.redo = keep.redo; history.bytes = keep.bytes; dirty = false;
         if (doc) refreshAll(); updateUndoButtons();

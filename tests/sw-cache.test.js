@@ -76,6 +76,7 @@ const device = () => {
       net.log.push('/' + u.pathname.slice(5) + u.search);
       return new Promise((ok, no) => c.later(() => {
         if (net.offline) return no(new TypeError('offline'));
+        if (net.error) return ok(new Res('server error', { status: net.error }));
         let p = decodeURIComponent(u.pathname.slice('/app/'.length)) || 'index.html';
         ok(net.file(p));
       }, net.delay));
@@ -230,4 +231,18 @@ test('설치가 안 된 판의 ?v= 파일은 다른 판의 캐시로 대신하�
   const p = sw.fetch(BASE + 'hair.js?v=9.9.9').then(x => x, () => null);
   await d.c.run(100);
   assert.equal(await p, null);
+});
+
+test('서버가 404나 503을 줘도 캐시의 앱이 열리고, 캐시가 없으면 받은 응답을 그대로 준다', async () => {
+  for (const status of [404, 503]) {
+    const d = device(); const sw = await ready(d);
+    d.net.error = status;
+    for (const url of [BASE, BASE + 'index.html', BASE + 'index.html?v=' + OWN]) {
+      const r = await load(d, sw, url);
+      assert.equal(r.failed, 0, status + ' ' + url); assert.deepEqual(r.versions, [OWN], status + ' ' + url);
+    }
+    const bare = device(); bare.net.error = status;
+    const p = worker(bare).fetch(BASE, 'navigate'); await bare.c.run(9000);
+    assert.equal((await p).status, status);
+  }
 });

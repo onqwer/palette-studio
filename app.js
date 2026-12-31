@@ -2,6 +2,9 @@
 
 const $ = id => document.getElementById(id);
 const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+// Safari's fingerprinting protection shifts pixels of an area drawn with shapes when it is first read, and copying such
+// a canvas marks the target too. One read before the copy keeps the shift off the layer's other pixels.
+const settle = c => { try { c.getContext('2d').getImageData(0, 0, 1, 1); } catch (err) { console.warn('화소 읽기', err); } return c; };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) { this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r); this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath(); };
@@ -186,8 +189,11 @@ function setupDoc(w, h, name) {
   history.clear();
   initialView();
   refreshAll();
+  DocGuard.claim(doc);
 }
 function allocBuffers() {
+  if (typeof GPUView !== 'undefined') GPUView.clear();
+  for (const c of [strokeBuf, work, backup, tmpBuf, grpBuf]) if (c) c.width = c.height = 1; // free the old ones now, not at the next collection
   strokeBuf = mk(doc.w, doc.h); sctx = strokeBuf.getContext('2d');
   work = mk(doc.w, doc.h); wctx = work.getContext('2d');
   backup = mk(doc.w, doc.h); bctx = backup.getContext('2d');
@@ -214,9 +220,21 @@ const history = {
     updateUndoButtons(); scheduleAutosave();
   },
 
-  doUndo() { liveBake(); const e = this.undo.pop(); if (!e) return; if (typeof LiveWC !== 'undefined') LiveWC.undone(activeLayer()); e.undo(); this.redo.push(e); while (this.undo.at(-1)?.join) { const j = this.undo.pop(); j.undo(); this.redo.push(j); } after(e.label, '실행 취소'); },
-  doRedo() { liveBake(); let e = this.redo.pop(); if (!e) return; e.redo(); this.undo.push(e); while (e.join && this.redo.length) { e = this.redo.pop(); e.redo(); this.undo.push(e); } after(e.label, '다시 실행'); },
+  doUndo() { if (historyHeld(false)) return; liveBake(); const e = this.undo.pop(); if (!e) return; if (typeof LiveWC !== 'undefined') LiveWC.undone(activeLayer()); e.undo(); this.redo.push(e); while (this.undo.at(-1)?.join) { const j = this.undo.pop(); j.undo(); this.redo.push(j); } after(e.label, '실행 취소'); },
+  doRedo() { if (historyHeld(true)) return; liveBake(); let e = this.redo.pop(); if (!e) return; e.redo(); this.undo.push(e); while (e.join && this.redo.length) { e = this.redo.pop(); e.redo(); this.undo.push(e); } after(e.label, '다시 실행'); },
 };
+// The undo button and the keyboard still work while the pen is down. Undo then finishes the open
+// stroke and takes back that one, so Redo can return it. Redo waits: finishing a stroke empties its list.
+// True: nothing to do. Every wrapper of doUndo and doRedo asks first.
+function historyHeld(redo) {
+  if (extActive) return true;
+  const st = stroke; if (!st) return false;
+  if (redo || st.kind) return true;
+  let top = history.undo.at(-1);
+  endStroke(); if (stroke) return true;
+  if (st.mode === 'live') { top = history.undo.at(-1); liveBake(); } // the wash before it was recorded on its own
+  return history.undo.at(-1) === top;
+}
 function after(label, verb) { toast(`${verb}${label ? ': ' + label : ''}`); updateUndoButtons(); refreshAll(); scheduleAutosave(); }
 function updateUndoButtons() {
   const pending = typeof LiveWC !== 'undefined' && LiveWC.layer;
@@ -850,7 +868,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
   if (typeof PaintInside !== 'undefined' && PaintInside.on && mode !== 'smudge' && !L.isMask) { const r = PaintInside.clip(pt); if (r === false) return; if (r) sel = r; }
   if (oil) mode = 'paint';
 
-  if (typeof LiveWC !== 'undefined' && LiveWC.layer && (mode !== 'live' || LiveWC.layer !== L || LiveWC.clip !== sel || LiveWC.translucent || ProcGen.activeGeometry(b.tipGeometry)?.soft > 0 || settings.wcMedium?.transparency > 0)) liveBake();
+  if (typeof LiveWC !== 'undefined' && LiveWC.layer && (mode !== 'live' || LiveWC.layer !== L || LiveWC.clip !== sel || LiveWC.translucent || ProcGen.activeGeometry(b.tipGeometry)?.soft > 0 || settings.wcMedium?.transparency > 0)) bakeWet();
   if (mode === 'live') {
     const continuing = typeof LiveWC !== 'undefined' && LiveWC.layer === L;
     if (typeof LiveWC !== 'undefined' && LiveWC.ok && !LiveWC.ready(b.wc)) { LiveWC.prepare(b.wc).catch(err => toast(err.message)); return toast('수채 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
@@ -1334,8 +1352,7 @@ function endStroke() {
     if (res.image === before) { requestRender(); return; }
     L.ctx.putImageData(res.image, r.x, r.y); Oil.patch(L, w, h, r, res.oil.after); pushRecent(settings.color);
     const e = pixelEntry(L, r, before, res.image, ''), { undo, redo } = e; e.bytes += r.w * r.h * 12 + (res.oil.before?.gloss?.length || 0) + (res.oil.after.gloss?.length || 0);
-    const priorClock = L.oilClock, duration = Oil.drySeconds(st.oilMedium.drying)*1000;
-    const clock = duration && !L.oilDry ? { start:Date.now(),duration } : null;
+    const priorClock = L.oilClock, clock = Oil.clockAfter(priorClock, st.oilMedium.drying, L.oilDry);
     L.oilClock = clock;
     e.undo = () => { undo(); L.oilClock=priorClock; Oil.patch(L, w, h, r, res.oil.before); }; e.redo = () => { redo(); L.oilClock=clock; Oil.patch(L, w, h, r, res.oil.after); };
     coverWash(L, r, before, res, e);
@@ -1364,13 +1381,15 @@ function endStroke() {
 function coverWash(L, r, before, res, e) {
   if (typeof LiveWC === 'undefined' || !LiveWC.coverWater) return;
   const wet = LiveWC.waterOf(L), dried = LiveWC.driedOf(L); if (!wet && !dried) return;
+  let wet1 = null;
   try {
     const a = before.data, b = res.image.data, z0 = res.oil.before?.z, z1 = res.oil.after.z, mask = new Uint8Array(r.w * r.h);
     for (let i = 0, k = 0; i < mask.length; i++, k += 4) if (a[k] !== b[k] || a[k + 1] !== b[k + 1] || a[k + 2] !== b[k + 2] || a[k + 3] !== b[k + 3] || z1[i] !== (z0 ? z0[i] : 0)) mask[i] = 255;
-    const wet1 = LiveWC.coverWater(wet, r, mask), dried1 = LiveWC.coverWater(dried, r, mask); if (wet1 === wet && dried1 === dried) return;
+    wet1 = LiveWC.coverWater(wet, r, mask); if (wet1) wet1.used = true; // or making the next one may evict it on a large canvas
+    const dried1 = LiveWC.coverWater(dried, r, mask); if (wet1 === wet && dried1 === dried) return;
     const set = (w, d) => { LiveWC.setWater(L, w); LiveWC.setDried(L, d); }, { undo, redo } = e;
     set(wet1, dried1); e.undo = () => { undo(); set(wet, dried); }; e.redo = () => { redo(); set(wet1, dried1); };
-  } catch (err) { console.error('수채 물기를 덮지 못했어요', err); }
+  } catch (err) { if (wet1 && wet1 !== wet) wet1.used = false; console.error('수채 물기를 덮지 못했어요', err); }
 }
 const brushBlend = b => b.blendMode || (b.rib && Ribbon.isMarker(b.rib) ? 'pigment' : b.dissolve ? 'dissolve' : b.paintMode === 'Mltp' ? 'multiply' : 'source-over');
 
@@ -1386,10 +1405,23 @@ function liveMode(st) {
   if (blend === 'clear') return { mode: 2 };
   return blend === 'behind' ? { mode: lock ? 1 : 4 } : { mode: 3, blend, lock };
 }
+// Whether this browser shifts pixels on reading: sixteen unlike pixels are drawn and compared once.
+let readNoiseOn;
+function readNoise() {
+  if (readNoiseOn !== undefined) return readNoiseOn;
+  try {
+    const n = 4, c = mk(n, n), x = c.getContext('2d'), want = [];
+    for (let i = 0; i < n * n; i++) { const v = [40 + i * 37 % 170, 60 + i * 71 % 150, 50 + i * 53 % 160]; want.push(v); x.fillStyle = `rgb(${v})`; x.fillRect(i % n, i / n | 0, 1, 1); }
+    const d = x.getImageData(0, 0, n, n).data; readNoiseOn = want.some((v, i) => v.some((k, j) => d[i * 4 + j] !== k));
+  } catch (err) { console.warn('화소 읽기', err); readNoiseOn = false; }
+  return readNoiseOn;
+}
 function applyStrokeTo(ctx, st, r) {
+  const selM = strokeSel(st); if (selM && !selM._settled) { settle(selM); selM._settled = true; }
   ctx.save();
   ctx.globalAlpha = st.opacity;
   const { mode, blend, lock } = liveMode(st), src = strokeSource(st, r), at = [r.x, r.y, r.w, r.h];
+  if (src === tmpBuf ? src._grain : src === strokeBuf && readNoise()) settle(src);
   if (mode === 3 && lock) {
     const c = mk(r.w, r.h), x = c.getContext('2d', { willReadFrequently: true }), d = ctx.getImageData(...at), a = d.data.filter((_, i) => i % 4 === 3);
     for (let i = 3; i < d.data.length; i += 4) d.data[i] = 255;
@@ -1433,6 +1465,7 @@ function strokeSource(st, r) {
   if (useGrain) { tctx.fillStyle = st.brush.atelier ? grainPattern(st.brush, doc.w / 2, doc.h / 2) : grainPattern(st.brush); tctx.fillRect(r.x, r.y, r.w, r.h); }
   if (useSel) tctx.drawImage(selM, r.x, r.y, r.w, r.h, r.x, r.y, r.w, r.h);
   tctx.restore();
+  tmpBuf._grain = useGrain;
   return tmpBuf;
 }
 function cancelStroke() { dropStroke(); if (typeof VecTool !== 'undefined') VecTool.unjoin(); }
@@ -1736,7 +1769,13 @@ function recordWetStroke({layer, rect, before, after, water = null}) {
   wetPrevious = {layer, rect, after, water};
 }
 
+// Every layer or pixel command calls this first. A stroke still under the pen ends here, so that it
+// lands on the layer it was drawn on and comes before the command in the history. Then the wash dries.
 function liveBake() {
+  const st = stroke; if (st && st.pid != null && !st.kind) endStroke();
+  return bakeWet();
+}
+function bakeWet() {
   if (typeof LiveWC === 'undefined' || !LiveWC.layer) return;
   const res = LiveWC.bake((L, r) => L.ctx.getImageData(r.x, r.y, r.w, r.h), LiveWC.layer.alphaLock);
   if (!res) { requestRender(); return false; }
@@ -1787,7 +1826,7 @@ function renderGPU() {
   if (typeof LiveWC !== 'undefined' && LiveWC.layer) {
     LiveWC.step(); const bb = LiveWC.bbox; if (isFinite(bb.x0)) extra = { ...bb };
     if (LiveWC.wet || (st && st.mode === 'live')) requestRender();
-    else { liveBake(); return; }
+    else { bakeWet(); return; }
   }
   if (st && st.oilr) { Oil.flush(); const d = Oil.takeDirty(); if (isFinite(d.x0)) extra = d; }
   else if (st && st.ribr) { Ribbon.flush(); const d = Ribbon.takeDirty(); if (isFinite(d.x0)) extra = d; }
@@ -2268,7 +2307,17 @@ function palmReason(size, sp) {
 function markContact(id, sp, kind, size) { contacts.set(id, { x: sp.x, y: sp.y, kind, size }); if (settings.showInput) requestRender(); }
 // Up or cancel can go missing (app switch, system gesture). A contact left behind would keep
 // its marker on screen and the slow render path on while the input overlay is shown. No id: all.
-function dropContact(id) { if ((id == null ? contacts.size > 0 && (contacts.clear(), true) : contacts.delete(id)) && settings.showInput) requestRender(); }
+// It would also leave its stroke open, which blocks saving, and keep fingers from moving the canvas.
+function dropContact(id) {
+  for (const k of id == null ? [...contacts.keys()] : [id]) {
+    const c = contacts.get(k); if (c) pointerEnd({ type: 'lostpointercapture', pointerId: k, pointerType: c.kind === 'pencil' ? 'pen' : 'touch' });
+  }
+}
+// A new pencil, or a touch that is the first one down, means older ones of its kind are gone.
+function dropStale(e) {
+  dropContact(e.pointerId);
+  for (const [id, c] of [...contacts]) if (e.pointerType === 'pen' ? c.kind === 'pencil' : e.isPrimary && c.kind !== 'pencil') dropContact(id);
+}
 
 function demoteToPalm(id) {
   const t = touches.get(id); if (!t) return;
@@ -2327,6 +2376,7 @@ function anyPanelOpen() { return [...document.querySelectorAll('.panel:not(.pinn
 
 view.addEventListener('pointerdown', e => {
   e.preventDefault();
+  if (e.pointerType !== 'mouse') dropStale(e);
   if (anyPanelOpen()) { closePanels(); return; }
   try { view.setPointerCapture(e.pointerId); } catch {}
   const sp = spOf(e);
@@ -2434,13 +2484,14 @@ function pointerEnd(e) {
   if (contacts.delete(e.pointerId) && settings.showInput) requestRender();
   if (e.pointerType === 'pen') { penActive = false; penUpAt = performance.now(); }
   if (held === e.pointerId) held = null;
-  if (hold && hold.id === e.pointerId) { const h = hold; dropHold(); if (e.type !== 'pointercancel' && !settings.penSeen && settings.fingerTool === 'draw') beginHeld(h); }
+  if (hold && hold.id === e.pointerId) { const h = hold; dropHold(); if (e.type === 'pointerup' && !settings.penSeen && settings.fingerTool === 'draw') beginHeld(h); }
   if (palms.delete(e.pointerId)) return;
   if (e.pointerType === 'mouse') return;
 
-  const isCancel = e.type === 'pointercancel';
+  const isCancel = e.type !== 'pointerup';
   if (picking && picking.id === e.pointerId) endPick(!isCancel);
-  if (stroke && stroke.pid === e.pointerId) { if (isCancel) cancelStroke(); else endStroke(); }
+  // The system can cancel a pointer in the middle of drawing. Only a stroke too short to miss is dropped.
+  if (stroke && stroke.pid === e.pointerId) { if (stroke.trim ? isCancel : e.type === 'pointercancel' && performance.now() - stroke.startTime < 400) cancelStroke(); else endStroke(); }
   if (extActive && extActive.pid === e.pointerId) {
     const h = extActive.h; extActive = null;
     if (isCancel) { h.cancel && h.cancel(); requestRender(); }
@@ -2452,7 +2503,7 @@ function pointerEnd(e) {
   if (gesture && touches.size < 2) endGesture(true);
   if (touches.size === 0 && session) {
     const dt = performance.now() - session.t0;
-    if (!session.moved && !session.drew && dt < 350 && settings.tapUndo !== false) {
+    if (e.type !== 'lostpointercapture' && !session.moved && !session.drew && dt < 350 && settings.tapUndo !== false) {
       if (session.max === 2) history.doUndo();
       else if (session.max === 3) history.doRedo();
     }
@@ -2463,6 +2514,7 @@ view.addEventListener('pointerup', pointerEnd);
 view.addEventListener('pointercancel', pointerEnd);
 view.addEventListener('lostpointercapture', e => dropContact(e.pointerId));
 document.addEventListener('visibilitychange', () => { if (document.hidden) dropContact(); });
+window.addEventListener('pagehide', () => dropContact());
 view.addEventListener('contextmenu', e => e.preventDefault());
 
 view.addEventListener('touchstart', e => { e.preventDefault(); readTouchSizes(e); }, { passive: false });
@@ -2516,7 +2568,9 @@ function sampleAt(x, y, src) {
   c.globalCompositeOperation = 'copy'; c.globalAlpha = 1; c.fillStyle = doc.bgVisible ? doc.bg : '#ffffff'; c.fillRect(0, 0, 1, 1);
   c.globalCompositeOperation = 'source-over';
   c.setTransform(1, 0, 0, 1, -x, -y); drawLayers(c, src); c.setTransform(1, 0, 0, 1, 0, 0);
-  const d = c.getImageData(0, 0, 1, 1).data;
+  // Safari may shift the pixel by up to 3 when 2D reads it, so the GPU copy is taken first and used while it agrees with that.
+  const g = typeof GPUView !== 'undefined' && GPUView.ready ? GPUView.pixel(sampler) : null; let d = c.getImageData(0, 0, 1, 1).data;
+  if (g && [0, 1, 2].every(i => Math.abs(g[i] - d[i]) <= 3)) d = g;
   return '#' + [d[0], d[1], d[2]].map(v => v.toString(16).padStart(2, '0')).join('');
 }
 
@@ -2812,7 +2866,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.35';
+const APP_VERSION = '0.1.36';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -3383,7 +3437,7 @@ function buildLayerList() {
     vis.onclick = ev => { ev.stopPropagation(); const f = L.visible; L.visible = vis.checked; propEntry(L, 'visible', f, L.visible, '레이어 표시'); requestRender(); };
     it.appendChild(vis);
     it.onclick = () => { if (typeof TouchKey !== 'undefined' && TouchKey.tapLayer(L)) return; if (Multi.set) return Multi.toggle(L); Groups.sel = null; doc.active = i; doc.maskEdit = false; refreshAll(); };
-    nm.ondblclick = () => { const n = prompt('레이어 이름', L.name); if (n) { L.name = n; buildLayerList(); } };
+    nm.ondblclick = () => { const n = askName('레이어 이름', L.name); if (n && n !== L.name) { const f = L.name; L.name = n; propEntry(L, 'name', f, n, '레이어 이름'); buildLayerList(); } };
     list.appendChild(it);
   }
   const L = activeLayer();
@@ -3400,7 +3454,7 @@ function buildLayerList() {
   $('lyOverlayAmtRow').hidden = !ov || !!adj; $('lyOverlayAmt').value = ov?.opacity ?? 1;
   for (const id of ['lyBlend','lyAlpha','lyRef','lyMerge','lyFill','lyClear']) $(id).disabled = !!adj;
   if (!L.visible) $('lyBlend').disabled = true;
-  if (L.locked) for (const id of ['lyBlend','lyAlpha','lyFill','lyClear','lyOverlayOn','lyOverlayColor']) $(id).disabled = true;
+  if (L.locked) for (const id of ['lyBlend','lyAlpha','lyMerge','lyFill','lyClear','lyOverlayOn','lyOverlayColor']) $(id).disabled = true;
   if (L.vec) $('lyAlpha').disabled = true;
   $('lyOpacity').disabled = !!L.locked || !L.visible; $('lyDensRow').hidden = !L.mask; if (L.mask) { $('lyDens').value = maskDens(L.mask); $('lyDens').disabled = !!L.locked || !L.visible; }
   $('lyLock').textContent = L.locked ? '잠금 해제' : '레이어 잠그기'; $('lyLock').classList.toggle('on', !!L.locked);
@@ -3479,7 +3533,8 @@ const Groups = {
     layerStructOp('그룹 삭제', () => { doc.layers.splice(a, b - a); doc.active = Math.max(0, a - 1); Groups.prune(); }); refreshAll();
   },
   merge() {
-    if (!activeLayer().gid) return; liveBake(); const [id, a, b] = this.span(), G = doc.groups[id], Ls = doc.layers.slice(a, b);
+    if (!activeLayer().gid) return; const [id, a, b] = this.span(), G = doc.groups[id], Ls = doc.layers.slice(a, b);
+    if (G.locked || Ls.some(l => l.locked)) return toast('병합하지 않았어요 — 잠긴 그룹이나 레이어가 있어요'); liveBake();
     const m = mk(doc.w, doc.h), first = Ls.findIndex(l => !l.adjustment); if (first < 0) return toast('병합할 그림이 없어요');
     const vec = VecLayer.join(Ls); if (!vec) drawLayers(m.getContext('2d'), l => l.canvas, 0, 0, true, Ls);
     layerStructOp('그룹 병합', () => {
@@ -3489,7 +3544,7 @@ const Groups = {
     }); refreshAll();
   },
   set(key, v, label) { const L = activeLayer(), G = groupOf(L); if (!G) return; groupsOp(label, () => { G[key] = v; }); },
-  rename() { const G = groupOf(activeLayer()); if (!G) return; const n = prompt('그룹 이름', G.name); if (n) this.set('name', n, '그룹 이름'); },
+  rename() { const G = groupOf(activeLayer()); if (!G) return; const n = askName('그룹 이름', G.name); if (n) this.set('name', n, '그룹 이름'); },
   prune() { if (!doc.groups) return; for (const id of Object.keys(doc.groups)) if (!doc.layers.some(l => l.gid === id)) delete doc.groups[id]; },
 };
 
@@ -3527,7 +3582,7 @@ const Multi = {
     this.replace('그룹 만들기', S => { const id = Groups.create(); for (const l of S) l.gid = id; Groups.sel = id; return S; }); this.end();
   },
   merge() {
-    const S = this.list(); if (S.length < 2) return toast('레이어를 둘 이상 고르세요'); liveBake();
+    const S = this.list(); if (S.length < 2) return toast('레이어를 둘 이상 고르세요'); if (this.locked()) return toast('병합하지 않았어요 — 잠긴 레이어가 있어요'); liveBake();
     const V = S.filter(l => l.visible && groupOf(l)?.visible !== false), m = mk(doc.w, doc.h); if (!V.some(l => !l.adjustment) && S.every(l => l.adjustment)) return toast('병합할 그림이 없어요');
     const clip = !!S[0].clip, vec = VecLayer.join(S.map(l => V.includes(l) ? l : Object.assign(Object.create(l), { visible: false })), clip), top = S.at(-1).name; if (S.some(l => !!l.clip !== clip)) return toast('클리핑 레이어와 아닌 레이어는 함께 병합할 수 없어요');
     if (V.length && !vec) drawLayers(m.getContext('2d'), l => l.canvas, 0, 0, true, V.map(l => Object.assign(Object.create(l), { gid: null, clip: false })));
@@ -3775,9 +3830,12 @@ $('lySolo').onclick = () => {
 $('lyUp').onclick = () => moveLayer(1);
 $('lyDown').onclick = () => moveLayer(-1);
 
-function mergePlan(Ls, i) {
+// A merge rewrites the lower layer and clears its lock, so a lock on either layer (or their group) stops it.
+const mergeLocked = l => !!(l.locked || groupOf(l)?.locked);
+function mergePlan(Ls, i, isLocked = l => !!l.locked) {
   if (i <= 0 || i >= Ls.length) return { ok: false, reason: '아래 레이어가 없어요' };
   const up = Ls[i], low = Ls[i - 1], above = Ls[i + 1];
+  if (isLocked(up) || isLocked(low)) return { ok: false, reason: '잠긴 레이어는 병합할 수 없어요' };
   if (up.overlay || low.overlay) return { ok: false, reason: '색상 오버레이를 해제한 뒤 병합하세요' };
   if (up.adjustment || low.adjustment) return { ok: false, reason: '조정 레이어는 병합할 수 없어요' };
   if (up.text || low.text) return { ok: false, reason: '텍스트 레이어는 래스터화한 뒤 병합하세요' };
@@ -3791,7 +3849,7 @@ function mergePlan(Ls, i) {
 $('lyMerge').onclick = () => {
   if (Groups.on()) return Groups.merge();
   liveBake();
-  const i = doc.active, plan = mergePlan(doc.layers, i);
+  const i = doc.active, plan = mergePlan(doc.layers, i, mergeLocked);
   if (!plan.ok) return toast(i <= 0 ? plan.reason : '병합하지 않았어요 — ' + plan.reason);
   const up = doc.layers[i], low = doc.layers[i - 1], src = L => L.canvas;
   const m = mk(doc.w, doc.h), mx = m.getContext('2d');
@@ -3905,7 +3963,7 @@ function layerLocked(msg = '잠긴 레이어예요') { if (!activeLayer().locked
 function fullPixelOp(label, fn) {
   if (layerLocked()) return;
   if (nonPixel(activeLayer())) return activeLayer().text ? undefined : toast('픽셀 레이어를 선택하세요');
-  const L = activeLayer(), r = { x: 0, y: 0, w: doc.w, h: doc.h };
+  liveBake(); const L = activeLayer(), r = { x: 0, y: 0, w: doc.w, h: doc.h };
   const before = L.ctx.getImageData(0, 0, doc.w, doc.h); fn(L); const a = L.ctx.getImageData(0, 0, doc.w, doc.h);
   history.push(pixelEntry(L, r, before, a, label)); refreshAll();
 }
@@ -3913,7 +3971,7 @@ $('lyClear').onclick = () => fullPixelOp('지우기', L => { if (L.vec) L._vec =
 $('lyFill').onclick = () => fullPixelOp('채우기', L => { if (L.vec) L._vec = [...L.vec, { k: 'r', q: VecLayer.rect(), color: settings.color, ...inkO(L) }]; L.ctx.save(); L.ctx.globalAlpha = inkAlpha(L); L.ctx.globalCompositeOperation = L.alphaLock ? 'source-atop' : 'source-over'; L.ctx.fillStyle = settings.color; L.ctx.fillRect(0, 0, doc.w, doc.h); L.ctx.restore(); });
 $('lyLock').onclick = () => { if (Groups.on()) return $('grLock').onclick(); liveBake(); const L = activeLayer(), f = !!L.locked; L.locked = !f; propEntry(L, 'locked', f, !f, f ? '레이어 잠금 해제' : '레이어 잠금'); refreshAll(); toast(f ? '레이어 잠금 해제됨' : '레이어 잠김'); };
 $('lyClip').onclick = () => { const L = activeLayer(), f = !!L.clip; L.clip = !f; propEntry(L, 'clip', f, !f, '클리핑 마스크'); refreshAll(); };
-$('lyAlpha').onclick = () => { const L = activeLayer(), f = L.alphaLock; L.alphaLock = !f; propEntry(L, 'alphaLock', f, !f, '알파 잠금'); buildLayerList(); };
+$('lyAlpha').onclick = () => { liveBake(); const L = activeLayer(), f = L.alphaLock; L.alphaLock = !f; propEntry(L, 'alphaLock', f, !f, '알파 잠금'); buildLayerList(); };
 function bindOpacitySlider(el, target, commit, key = 'opacity', fallback = 1) {
 
   let pending = null;
@@ -4435,7 +4493,8 @@ function db() {
       if (r.result.objectStoreNames.contains(OldName.store)) r.result.deleteObjectStore(OldName.store);
       for (const n of ['docs', 'templates', 'brushes', 'palettes', 'atelier']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' });
     };
-    r.onsuccess = () => res(r.result);
+    // The browser can close the connection (iPad in the background, a newer app in another tab). The next use opens it again.
+    r.onsuccess = () => { const d = r.result; d.onclose = () => { dbP = null; }; d.onversionchange = () => { d.close(); dbP = null; }; res(d); };
     r.onerror = () => { dbP = null; rej(r.error || new Error('저장소(IndexedDB)를 열지 못했어요')); };
     r.onblocked = () => { console.warn('IndexedDB 열기 대기 중 (다른 탭이 옛 버전을 쓰는 중)'); toast('다른 탭에 열린 이 앱을 닫아 주세요 — 닫으면 이어서 열려요'); };
   });
@@ -4457,8 +4516,12 @@ function unpackBlobs(v) {
   if (isPlain(v)) { for (const k of Object.keys(v)) v[k] = unpackBlobs(v[k]); return v; }
   return v;
 }
+const dbGone = e => { const x = e && e.cause || e; return !!x && (x.name === 'InvalidStateError' || x.name !== 'QuotaExceededError' && /connection|closing/i.test(x.message || '')); };
+async function onDb(job) {
+  try { return await job(await db()); }
+  catch (e) { if (!dbGone(e)) throw e; dbP = null; return job(await db()); }
+}
 async function idbS(store, mode, fn) {
-  const d = await db();
 
   let ops = null;
   if (mode === 'readwrite') {
@@ -4467,7 +4530,7 @@ async function idbS(store, mode, fn) {
       delete: k => { ops.push(['delete', k]); }, clear: () => { ops.push(['clear']); } });
     for (const o of ops) if (o[0] === 'put' || o[0] === 'add') o[1] = await packBlobs(o[1]);
   }
-  return new Promise((res, rej) => {
+  return onDb(d => new Promise((res, rej) => {
     const tx = d.transaction(store, mode), st = tx.objectStore(store);
     let rq = null;
     if (ops) for (const [op, v, k] of ops) rq = op === 'put' ? (k !== undefined ? st.put(v, k) : st.put(v)) : op === 'add' ? st.add(v) : op === 'delete' ? st.delete(v) : st.clear();
@@ -4475,13 +4538,12 @@ async function idbS(store, mode, fn) {
     tx.oncomplete = () => res(rq ? unpackBlobs(rq.result) : undefined);
     tx.onerror = () => rej(idbErr(`저장소 '${store}' 쓰기 실패`, tx.error, rq));
     tx.onabort = () => rej(idbErr(`저장소 '${store}' 중단`, tx.error, rq));
-  });
+  }));
 }
 const idb = (mode, fn) => idbS('docs', mode, fn);
 
 async function idbList(store) {
-  const d = await db();
-  return new Promise((res, rej) => {
+  return onDb(d => new Promise((res, rej) => {
     const out = [], tx = d.transaction(store, 'readonly'), q = tx.objectStore(store).openCursor();
     q.onsuccess = () => {
       const c = q.result; if (!c) return;
@@ -4491,11 +4553,18 @@ async function idbList(store) {
     tx.oncomplete = () => res(out);
     tx.onerror = () => rej(idbErr(`저장소 '${store}' 목록 읽기 실패`, tx.error, q));
     tx.onabort = () => rej(idbErr(`저장소 '${store}' 목록 중단`, tx.error, q));
-  });
+  }));
 }
 
-let saving = null, dirty = false, autosaveT = null, editSeq = 0, retryT = null, retryN = 0, loadingDoc = false, opening = false;
-function scheduleAutosave() { dirty = true; editSeq++; clearTimeout(autosaveT); autosaveT = setTimeout(() => saveDoc(), 4000); }
+let saving = null, dirty = false, autosaveT = null, editSeq = 0, editAt = 0, retryT = null, retryN = 0, loadingDoc = false, opening = false;
+function scheduleAutosave() { dirty = true; editSeq++; editAt = performance.now(); clearTimeout(autosaveT); autosaveT = setTimeout(autosave, 4000); }
+// Saving sets wet paint, and a slow wash spreads for up to 6 s. Let it dry first, but not for ever.
+function autosave() {
+  if (typeof LiveWC !== 'undefined' && LiveWC.layer && LiveWC.wet && performance.now() - editAt < 10000) { clearTimeout(autosaveT); autosaveT = setTimeout(autosave, 250); return; }
+  return saveDoc();
+}
+// Liquify writes to the layer only when it closes. Until then its result is what gets saved.
+const savedCanvas = L => (typeof Liquify !== 'undefined' && Liquify.result(L)) || L.canvas;
 const layerMeta = L => ({ ...(L.mask ? { maskShow: maskShows(L.mask), ...(maskDens(L.mask) < 1 ? { maskDens: maskDens(L.mask) } : {}), maskLinked: L.maskLinked !== false } : {}), ...(L.text ? { text: cpData(L.text) } : {}), ...(L.vec ? { vec: VecBrush.pack(L.vec) } : L.fresh ? { fresh: true } : {}), ...(L.overlay ? { overlay: cpData(L.overlay) } : {}), ...(L.adjustment ? { adjustment: cpData(L.adjustment) } : {}), name: L.name, visible: L.visible, opacity: L.opacity, blend: L.blend, alphaLock: L.alphaLock, ...(L.locked ? { locked: true } : {}), clip: !!L.clip, ref: !!L.ref, gid: L.gid || null });
 
 const cpData = v => v == null ? null : JSON.parse(JSON.stringify(v));
@@ -4503,8 +4572,8 @@ const cpData = v => v == null ? null : JSON.parse(JSON.stringify(v));
 function docRecordOf(d, id) {
   liveBake();
   const meta = { id: id || d.id, name: d.name, w: d.w, h: d.h, bg: d.bg, bgVisible: d.bgVisible, paper: cpData(d.paper), symC: cpData(d.symC), ...(d.symA != null ? { symA: d.symA } : {}), ...(d.ppi ? { ppi: d.ppi } : {}), ...(d.aids ? { aids: cpData(d.aids) } : {}), ...(d.persp ? { persp: cpData(d.persp) } : {}), groups: cpData(d.groups), ...(d.pinned ? { pinned: true } : {}), ...(d.dir ? { dir: d.dir } : {}), ...(d.recent ? { recent: cpData(d.recent) } : {}), active: d.active };
-  const jobs = d.layers.map(L => ({ meta: layerMeta(L), png: toBlob(L.canvas), mask: L.mask ? toBlob(L.mask) : null, maskOn: L.maskOn !== false }));
-  const thumbP = toBlob(composite(Math.min(1, 480 / Math.max(d.w, d.h))));
+  const jobs = d.layers.map(L => ({ meta: layerMeta(L), png: toBlob(savedCanvas(L)), mask: L.mask ? toBlob(L.mask) : null, maskOn: L.maskOn !== false }));
+  const thumbP = toBlob(composite(Math.min(1, 480 / Math.max(d.w, d.h)), savedCanvas));
   const need = (b, what) => { if (!b) throw new Error(what + ' 이미지를 만들지 못했어요'); return b; };
   return (async () => {
     const layers = [];
@@ -4513,7 +4582,39 @@ function docRecordOf(d, id) {
   })();
 }
 const docRecord = id => docRecordOf(doc, id);
-function retrySave(ms) { clearTimeout(retryT); retryT = setTimeout(() => { retryT = null; if (dirty) saveDoc(); }, ms); }
+function retrySave(ms) { clearTimeout(retryT); retryT = setTimeout(() => { retryT = null; if (dirty) autosave(); }, ms); }
+// Two windows (Split View) or two tabs on one artwork. A window whose copy is older than what
+// another window last saved writes a copy instead of overwriting it, so neither drawing is lost.
+// A window that opens an artwork already open elsewhere is told so. The save mark is not under
+// 'palette.' so backups and settings restore leave it alone.
+const DocGuard = {
+  token: null, free: null,
+  key: id => 'palette-rev:' + id,
+  rev(id) { try { return +localStorage.getItem(this.key(id)) || 0; } catch { return 0; } },
+  mark(id, t) { try { localStorage.setItem(this.key(id), String(t)); } catch (err) { console.warn('저장 표시', err); } },
+  stale(d) { return this.rev(d.id) > (d.base || 0); },
+  claim(d) {
+    const t = this.token = {}, free = this.free; this.free = null; if (free) free();
+    const locks = typeof navigator !== 'undefined' && navigator.locks; if (!d || !locks) return;
+    const id = d.id;
+    locks.request('palette-open:' + id, { ifAvailable: true }, lock => {
+      if (this.token !== t) return;
+      if (!lock) { if (doc === d && d.id === id && !d.shared) { d.shared = true; toast('다른 창에서도 열려 있는 작품이에요.\n다른 창이 먼저 저장하면 여기서 고친 내용은 사본으로 저장돼요', 5000); } return; }
+      return new Promise(res => { this.free = res; });
+    }).catch(err => console.warn('작품 잠금', err));
+  },
+  drop(ids) { for (const id of ids) try { localStorage.removeItem(this.key(id)); } catch { } },
+  // Check and write in one step across windows, so two saves cannot both pass the check. A window put to
+  // sleep in the middle of a save would hold the lock for good, so waiting ends after a few seconds.
+  WAIT: 5000,
+  async write(id, job) {
+    const locks = typeof navigator !== 'undefined' && navigator.locks; if (!locks) return job();
+    const stop = new AbortController(), t = setTimeout(() => stop.abort(), this.WAIT); let in_ = false;
+    try { return await locks.request('palette-save:' + id, { signal: stop.signal }, () => { in_ = true; clearTimeout(t); return job(); }); }
+    catch (err) { if (in_ || !stop.signal.aborted) throw err; console.warn('저장 잠금을 기다리지 않음'); return job(); }
+    finally { clearTimeout(t); }
+  },
+};
 
 async function saveDoc() {
   if (!doc) return { ok: false, reason: 'nodoc' };
@@ -4529,8 +4630,14 @@ async function saveDoc() {
   try { pending = docRecordOf(d); } catch (err) { pending = Promise.reject(err); }
   saving = (async () => {
     try {
-      const rec = await pending;
-      await idb('readwrite', st => st.put(rec));
+      const rec = await pending, from = d.id;
+      await DocGuard.write(from, async () => {
+        if (DocGuard.stale(d)) { rec.id = 'd' + Date.now().toString(36); rec.name = (rec.name || '') + ' (다른 창)'; }
+        await idb('readwrite', st => st.put(rec));
+        DocGuard.mark(rec.id, rec.updated);
+      });
+      if (rec.id !== from) { d.id = rec.id; d.name = rec.name; d.shared = false; if (doc === d) { DocGuard.claim(d); toast('다른 창에서 먼저 저장한 작품이라 이 창의 내용은 사본으로 저장했어요: ' + d.name, 5000); } }
+      d.base = rec.updated;
       if (doc === d) { store.save('lastDoc', d.id); if (editSeq === seq) dirty = false; }
       retryN = 0; clearTimeout(retryT);
       return { ok: true };
@@ -4600,7 +4707,7 @@ async function stageRecord(rec) {
 const galDir = () => typeof Gallery !== 'undefined' ? Gallery.newDir : null;
 function swapRecord(rec, asNew, staged) {
   doc = { id: asNew ? 'd' + Date.now().toString(36) : rec.id, name: asNew ? rec.name + ' (새 작품)' : rec.name,
-    w: rec.w, h: rec.h, bg: rec.bg, bgVisible: rec.bgVisible, paper: (typeof OldName === 'undefined' ? rec.paper : OldName.fix(rec.paper)) || null, symC: rec.symC || null, symA: rec.symA ?? null, recent: Array.isArray(rec.recent) ? cpData(rec.recent) : undefined, aids: rec.aids || null, ppi: rec.ppi || null, persp: rec.persp || null, groups: rec.groups || null, pinned: !!rec.pinned, dir: (asNew ? galDir() : rec.dir) || null, layers: [], active: 0 };
+    w: rec.w, h: rec.h, bg: rec.bg, bgVisible: rec.bgVisible, paper: (typeof OldName === 'undefined' ? rec.paper : OldName.fix(rec.paper)) || null, symC: rec.symC || null, symA: rec.symA ?? null, recent: Array.isArray(rec.recent) ? cpData(rec.recent) : undefined, aids: rec.aids || null, ppi: rec.ppi || null, persp: rec.persp || null, groups: rec.groups || null, pinned: !!rec.pinned, dir: (asNew ? galDir() : rec.dir) || null, layers: [], active: 0, base: asNew ? 0 : rec.updated || 0 };
   if (typeof Liquify !== 'undefined' && Liquify.on) Liquify.end(false);
   layerSeq = 1; allocBuffers();
   for (const { l, canvas, mask } of staged) {
@@ -4619,6 +4726,18 @@ function swapRecord(rec, asNew, staged) {
   dirty = false;
   history.clear(); initialView(); refreshAll();
   store.save('lastDoc', doc.id);
+  if (!loadingDoc) DocGuard.claim(doc);   // a gallery export opens other artworks for a moment: keep the open one's claim
+}
+// True when the record or a folder above it is in the trash.
+async function inTrash(id) {
+  for (let n = 0; id && n < 100; n++) { const r = await idb('readonly', st => st.get(id)); if (!r) return false; if (r.trashed) return true; id = r.dir; }
+  return false;
+}
+// Saving an open drawing writes it without its trash mark, so a deleted one must not be reopened at start.
+async function openLast(id) {
+  const rec = await idb('readonly', st => st.get(id));
+  if (!rec || rec.folder || rec.trashed || await inTrash(rec.dir)) { store.save('lastDoc', null); return false; }
+  return loadRecord(rec, false);
 }
 async function openDoc(id, say) {
   const rec = await idb('readonly', st => st.get(id));
@@ -4684,22 +4803,33 @@ async function recordFromParts(meta, parts) {
   }
   return { ...meta, active: Math.max(0, parts.length - 1), layers, thumb: need(await toBlob(c), '미리보기'), updated: Date.now() };
 }
+// Shrinks an imported image until the device can hold it. The caller asks before using a smaller size.
+function importFit(W0, H0, fits) {
+  let w = W0, h = H0;
+  while (Math.min(w, h) > 16 && !fits(w, h)) { w = Math.round(w * .8); h = Math.round(h * .8); }
+  if (!fits(w, h)) return { error: `메모리가 부족해 ${W0} × ${H0} 이미지를 열 수 없어요 — 앱을 다시 연 뒤 시도해 주세요` };
+  return { w, h, shrunk: w !== W0 || h !== H0 };
+}
+const importCancelled = () => Object.assign(new Error('가져오기를 취소했어요'), { cancelled: true });
+const importFailed = err => toast(err && err.cancelled ? err.message : '가져오기 실패: ' + (err && err.message || err));
 async function readImportFile(f) {
   if (/\.procreate$/i.test(f.name)) {
     progress('.procreate 읽는 중…');
-    const r = await ArtFile.read(f, p => progress(`.procreate 레이어 읽는 중… ${Math.round(p * 100)}%`));
+    const r = await ArtFile.read(f, p => progress(`.procreate 레이어 읽는 중… ${Math.round(p * 100)}%`), checkImport);
     if (r.notes.length) console.info('그림 파일 가져오기 메모', r.notes);
     return r;
   }
   if (/\.psd$/i.test(f.name)) {
     progress('PSD 읽는 중…');
-    const r = await PSD.read(f);
+    const r = await PSD.read(f, checkImport);
     if (r.notes.length) { console.info('PSD 가져오기 메모', r.notes); toast(`PSD 메모 ${r.notes.length}건: ${r.notes[0]}`); }
     return r;
   }
   if (/^image\//.test(f.type) || /\.(png|jpe?g|webp|heic|heif|gif|bmp|svg|avif|tiff?)$/i.test(f.name)) {
-    const bmp = await decodeImage(f); let w = bmp.width, h = bmp.height;
-    while (Math.min(w, h) > 16 && !canvasFits(w, h)) { w = Math.round(w * .8); h = Math.round(h * .8); }
+    const bmp = await decodeImage(f), fit = importFit(bmp.width, bmp.height, canvasFits);
+    if (fit.error) throw new Error(fit.error);
+    const { w, h } = fit;
+    if (fit.shrunk && !confirm(`이 기기 메모리로는 ${bmp.width} × ${bmp.height} 이미지를 그대로 열 수 없어요.\n${w} × ${h}로 줄여서 가져올까요?`)) throw importCancelled();
     const c = mk(w, h); c.getContext('2d').drawImage(bmp.img, 0, 0, w, h);
     return { name: f.name.replace(/\.[^.]+$/, ''), w, h, bg: '#ffffff', bgVisible: true, notes: [],
       layers: [{ name: '이미지', canvas: c, visible: true, opacity: 1, blend: 'source-over' }] };
@@ -4716,7 +4846,7 @@ async function importAsDoc(f) {
     const lim = maxLayers();
     toast(r.layers.length > lim ? `레이어 ${r.layers.length}개 — 권장 한도(${lim})를 넘어 느릴 수 있어요` : `가져왔어요: ${r.name}` + (r.notes.length ? ` (참고 ${r.notes.length}건)` : ''));
     if (r.notes.length) setTimeout(() => alert('가져오기 참고 사항\n\n' + r.notes.join('\n')), 300);
-  } catch (err) { console.error(err); progress(null); toast('가져오기 실패: ' + err.message); }
+  } catch (err) { console.error(err); progress(null); importFailed(err); }
 }
 async function importAsTemplate(f) {
   try {
@@ -4724,7 +4854,7 @@ async function importAsTemplate(f) {
     const rec = await recordFromParts({ id: 't' + Date.now().toString(36), name: r.name, w: r.w, h: r.h, bg: r.bg, bgVisible: r.bgVisible, ...(r.groups ? { groups: r.groups } : {}), ...(r.composite ? { compositeCanvas: r.composite } : {}) }, r.layers);
     await idbS('templates', 'readwrite', st => st.put(rec));
     progress(null); toast('템플릿으로 저장했어요: ' + r.name); showGallery();
-  } catch (err) { console.error(err); progress(null); toast('가져오기 실패: ' + err.message); }
+  } catch (err) { console.error(err); progress(null); importFailed(err); }
 }
 $('galImport').onclick = () => $('fileDoc').click();
 $('galImportTpl').onclick = () => $('fileTpl').click();
@@ -4732,7 +4862,7 @@ $('fileDoc').onchange = e => { const f = e.target.files[0]; e.target.value = '';
 $('fileTpl').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAsTemplate(f); };
 $('acTemplate').onclick = async () => {
   closePanels();
-  const name = prompt('템플릿 이름', doc.name); if (!name) return;
+  const name = askName('템플릿 이름', doc.name); if (!name) return;
   try {
     const rec = await docRecord('t' + Date.now().toString(36)); rec.name = name;
     await idbS('templates', 'readwrite', st => st.put(rec)); toast('템플릿으로 저장했어요');
@@ -4757,7 +4887,7 @@ function galleryCard(r, kind) {
   const ren = document.createElement('button'); ren.textContent = '이름';
 
   ren.onclick = async ev => {
-    ev.stopPropagation(); const n = prompt('이름', r.name); if (!n) return;
+    ev.stopPropagation(); const n = askName('이름', r.name); if (!n) return;
     try {
       await withStore(async () => { const full = await idbS(storeName, 'readonly', st => st.get(r.id)); if (!full) return; full.name = n; await idbS(storeName, 'readwrite', st => st.put(full)); if (doc && doc.id === r.id) doc.name = n; });
     } catch (err) { console.error(err); toast('이름 바꾸기 실패: ' + (err && err.message || err)); }
@@ -4813,6 +4943,14 @@ function galleryCard(r, kind) {
     if (!ok) $('gallery').classList.remove('hidden');
   };
   if (kind !== 'tpl' && typeof Gallery !== 'undefined') { card.dataset.id = r.id; Gallery.dress(card, t, r, { ren, dup, pin, del }); }
+  else if (kind === 'tpl' && typeof Gallery !== 'undefined') {
+    // 템플릿 카드도 작품 카드처럼 ⋯ 메뉴 하나만 둔다. 버튼 4개가 160 px 카드에 다 안 들어가 이름이 0 px로 줄고 '삭제'가 카드 밖으로 나가던 문제.
+    const items = [ren, dup, pin, del].map(x => ({ label: x === ren ? '이름 바꾸기' : x.textContent, danger: x === del, run: () => x.onclick({ stopPropagation() {} }) }));
+    for (const x of [ren, dup, pin, del]) x.remove();
+    const more = document.createElement('button'); more.textContent = '⋯'; more.className = 'gal-more'; more.setAttribute('aria-label', '더 보기');
+    more.onclick = ev => { ev.stopPropagation(); Gallery.menu(more, items); };
+    t.appendChild(more); label.title = label.textContent;
+  }
   return card;
 }
 async function showGallery() {
@@ -4820,7 +4958,8 @@ async function showGallery() {
   if (typeof Liquify !== 'undefined' && Liquify.on) selectTool('brush');
 
   const s = await settleSave();
-  if (!s.ok) { toast(leaveMsg(s, '갤러리로 가지')); return; }
+  // When storage is full the gallery is where space is freed. The drawing stays open and unsaved until another one replaces it.
+  if (!s.ok && s.reason !== 'error') { toast(leaveMsg(s, '갤러리로 가지')); return; }
   closePanels(); $('gallery').classList.remove('hidden');
 
   const sortKey = (typeof settings !== 'undefined' && settings.galSort) || 'modified', dir = galDesc(sortKey) ? -1 : 1;
@@ -4836,9 +4975,11 @@ async function showGallery() {
     list.sort(galleryOrder); grid.innerHTML = '';
     for (const r of list) { try { grid.appendChild(galleryCard(r, kind)); } catch (err) { console.error('갤러리 카드', r && r.id, err); } }
   };
-  const docs = await idbList('docs');
-  fill($('galGrid'), typeof Gallery !== 'undefined' ? Gallery.view(docs) : docs, 'doc');
-  fill($('tplGrid'), await idbList('templates'), 'tpl');
+  try {
+    const docs = await idbList('docs');
+    fill($('galGrid'), typeof Gallery !== 'undefined' ? Gallery.view(docs) : docs, 'doc');
+    fill($('tplGrid'), await idbList('templates'), 'tpl');
+  } catch (err) { console.error(err); toast('작품 목록을 읽지 못했어요: ' + (err && err.message || err)); }
 }
 
 function galDesc(k) { return k === 'name' ? !!(typeof settings !== 'undefined' ? settings : {}).galNameDesc : (typeof settings !== 'undefined' ? settings : {}).galDateDesc !== false; }
@@ -4857,8 +4998,10 @@ function updateScreenOpt() { const o = $('newSize').querySelector('option[value=
 updateScreenOpt(); addEventListener('resize', updateScreenOpt);
 $('galClose').onclick = () => { if (!doc) setupDoc(...screenDocSize()); $('gallery').classList.add('hidden'); };
 
-const UNIT_IN = { px: 0, in: 1, cm: 1 / 2.54, mm: 1 / 25.4 };
+const UNIT_IN = { px: 0, in: 1, cm: 1 / 2.54, mm: 1 / 25.4 }, DEFAULT_PPI = 300;
 function docPixels(w, h, unit, ppi) {
+  // Pixel sizes do not use the resolution, so an empty or odd ppi box falls back to the app's usual 300.
+  if (!UNIT_IN[unit] && !(ppi >= 1 && ppi < 30000)) ppi = DEFAULT_PPI;
   const k = UNIT_IN[unit] ? UNIT_IN[unit] * ppi : 1, W = Math.round(w * k), H = Math.round(h * k);
   if (!(ppi >= 1 && ppi < 30000)) return { error: '해상도는 1~29999 로 넣어 주세요' };
   if (!(W >= 100 && H >= 100 && W <= 8192 && H <= 8192)) return { error: '크기는 100~8192 픽셀이어야 해요' };
@@ -4871,25 +5014,49 @@ for (const id of ['newW', 'newH', 'newPpi']) $(id).oninput = customInfo;
 $('newUnit').onchange = customInfo;
 
 // Safari's fingerprinting protection shifts every value read back by up to 3, so an opaque pixel may read as 252.
-function canvasFits(w, h) {
-  try { const c = mk(w, h), x = c.getContext('2d'); x.fillRect(w - 1, h - 1, 1, 1); const ok = x.getImageData(w - 1, h - 1, 1, 1).data[3] >= 128; c.width = c.height = 1; return ok; } catch { return false; }
+// Side by side with maxLayers: seven canvases of this size alone are over the app's memory budget.
+const heavySize = (w, h) => w * h * 28 > 700e6;
+const MAX_AREA = 8192 * 8192; // Safari on iPad leaves larger canvases blank
+function sizeProblem(w, h) {
+  if (w * h > MAX_AREA) return `${w} × ${h} 크기는 너무 커서 열 수 없어요 (최대 8192 × 8192 넓이)`;
+  return heavySize(w, h) && !confirm(`${w} × ${h} 크기는 메모리를 많이 써서 iPad에서는 앱이 꺼질 수 있어요. 계속할까요?`) ? '취소했어요' : null;
 }
-$('galNew').onclick = () => {
+const checkImport = (w, h) => { const m = sizeProblem(w, h); if (m) throw new Error(m); };
+function canvasFits(w, h) {
+  // A drawing starts with one layer and the five buffers of allocBuffers, so all six have to be there at once.
+  const all = [];
+  try { for (let i = 0; i < 6; i++) { const c = mk(w, h), x = c.getContext('2d'); all.push(c); x.fillRect(w - 1, h - 1, 1, 1); if (x.getImageData(w - 1, h - 1, 1, 1).data[3] < 128) return false; } return true; }
+  catch { return false; } finally { for (const c of all) c.width = c.height = 1; }
+}
+$('galNew').onclick = async () => {
   const v = $('newSize').value;
   let w, h;
   let ppi = null;
   if (v === 'screen') [w, h] = screenDocSize();
   else if (v === 'custom') { const r = customDocSize(); if (r.error) return toast(r.error); ({ w, h, ppi } = r); }
   else { const [size, p] = v.split('@'); [w, h] = size.split('x').map(Number); ppi = p ? +p : null; }
+  const big = sizeProblem(w, h); if (big) return toast(big);
   if (!canvasFits(w, h)) return toast(`이 기기에서는 ${w} × ${h} 크기를 만들 수 없어요`);
+  if (opening) return toast('다른 작품을 여는 중이에요');
+  const s = await settleSave();
+  if (!s.ok && !(s.reason === 'error' && confirm('지금 그림을 저장하지 못했어요. 새 캔버스를 만들면 저장되지 않은 그림이 사라져요. 계속할까요?'))) { if (s.reason !== 'error') toast(leaveMsg(s, '새 캔버스를 만들지')); return; }
+  clearTimeout(retryT); dirty = false;
   setupDoc(w, h); if (ppi) doc.ppi = ppi; if (galDir()) doc.dir = galDir(); $('gallery').classList.add('hidden'); scheduleAutosave();
 };
 
 let toastT = null;
-function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1400); }
+function toast(msg, ms = 1400) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms); }
+// Asks for a name. Spaces around it are dropped; a name of spaces alone would show as a blank title, so it is refused.
+function askName(label, old) {
+  const n = prompt(label, old); if (n == null) return null;
+  const t = String(n).trim(); if (!t) { if (n) toast('공백만으로는 이름을 정할 수 없어요'); return null; }
+  return t;
+}
 
+// Keys typed into a field belong to the text, not to the tool shortcuts.
+const typingKey = e => e.isComposing || ['INPUT', 'TEXTAREA'].includes(e.target.tagName) || !!e.target.isContentEditable;
 window.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  if (typingKey(e)) return;
   const k = e.key.toLowerCase();
   if (e.metaKey && k === 'z') { e.preventDefault(); e.shiftKey ? history.doRedo() : history.doUndo(); }
   else if (k === 'v') selectTool('vector'); else if (k === 'b') selectTool('brush'); else if (k === 'e') selectTool('eraser'); else if (k === 's') selectTool('smudge');
@@ -4914,7 +5081,7 @@ if (window.visualViewport) visualViewport.addEventListener('resize', reMeasure);
   if (settings.sensReset) { delete settings.sensReset; saveSettings(); setTimeout(() => toast('필압 감도를 아이패드 기준으로 바꿨어요 (설정에서 되돌릴 수 있어요)'), 1200); }
   const last = store.load('lastDoc', null);
   let ok = false;
-  try { if (last) ok = await openDoc(last); } catch (err) { console.error(err); }
+  try { if (last) ok = await openLast(last); } catch (err) { console.error(err); }
   if (!ok) setupDoc(...screenDocSize());
   if (location.hash === '#gallery') {
     window.history.replaceState(null, '', location.pathname + location.search);

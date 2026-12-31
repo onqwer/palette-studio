@@ -1,7 +1,9 @@
 
 
 const WC_BASE = { type: 0, stamp: null, pAlpha: [0.95, 0.4], pRadius: [0.7, 1], remapMin: 0, spaceX: 50, spaceT: 0.558, jitR: 0, jitA: 0, scatX: 0, scatY: 0,
-  edgeF: 0.5, edgeW: 5, water: 0.2, waterRange: 0.5, scatCanvas: 0.3, actCanvas: 0.3, dry: 0.01, dryRand: 0 };
+  edgeF: 0.5, edgeW: 5, water: 0.2, waterRange: 0.5, scatCanvas: 0.3, actCanvas: 0.3, dry: 0.01, dryRand: 0,
+  // Mirrored copies flip the tip, its angle offsets and side scatter, so each copy is a true mirror image. 0 keeps the old rotate-only copies.
+  mirror: 1 };
 
 const WC_SPECS = {
   basic: { ...WC_BASE, pRadius: [0.5, 1], spaceX: 0.01, spaceT: 0.5 },
@@ -38,18 +40,19 @@ const WCGen = (() => {
     const c = q.c, V = i => { const a = c[2 + i] - c[i], b = c[4 + i] - c[2 + i], d = c[6 + i] - c[4 + i], h = [a, 0, (a + 2 * b) / 3, 0, (b + 2 * d) / 3, 0, d]; return ctl(h, 0); }, x = V(0), y = V(1); return x.map((v, i) => Math.atan2(y[i], v));
   };
 
-  function dabs(q, s, st, head) {
-    const X = ctl(q.c, 0), Y = ctl(q.c, 1), z = ext(q.a[0] / 2, q.b[0] / 2), p = ext(q.a[1], q.b[1]), T = ext(q.a[2] / 60, q.b[2] / 60), z4 = heads(q, s, st.n || 0, p, ext(q.a[3], q.b[3])); if (head) { X[0] = X[1]; Y[0] = Y[1]; st.d = st.t = 0; }
+  // mir: the copy's turn t when this copy is a mirror image, else null. Its azimuth and path already arrive mirrored (t - az).
+  function dabs(q, s, st, head, mir = null) {
+    const X = ctl(q.c, 0), Y = ctl(q.c, 1), z = ext(q.a[0] / 2, q.b[0] / 2), p = ext(q.a[1], q.b[1]), T = ext(q.a[2] / 60, q.b[2] / 60), z0 = heads(q, s, st.n || 0, p, ext(q.a[3], q.b[3])), z4 = mir != null && (s.head === 'pressure' || s.head === 'fade') ? z0.map(v => mir - v) : z0; if (head) { X[0] = X[1]; Y[0] = Y[1]; st.d = st.t = 0; }
     const j = () => { st.seed = st.seed * 48271 % 2147483647; return (st.seed - 1) * 2 / 2147483648 - 1; }, S = (z[1] + z[2]) / 2, gap = Math.max(1, S * s.spaceX), spT = s.spaceT, dt = T[2] - T[1], d = Math.hypot(X[2] - X[1], Y[2] - Y[1]);
     let nt = Math.min(1024, Math.floor((dt - st.t) / spT) + 1), nd = Math.min(1024, Math.floor((d - st.d) / gap) + 1), n = 0, u0 = 0, du = 0;
     if (nt < 1 && nd < 1) { st.t -= dt; st.d -= d; }
     else if (nd < nt) { n = nt; const l = st.t + (n - 1) * spT; u0 = dt ? st.t / dt : 0; du = dt ? spT / dt : spT; st.t = spT - (dt - l); st.d = gap - d * (1 - (dt ? l / dt : 0)); }
     else { n = nd; const l = st.d + (n - 1) * gap; u0 = d ? st.d / d : 0; du = d ? gap / d : gap; st.d = gap - (d - l); st.t = spT - dt * (1 - (d ? l / d : 0)); }
-    const turn = s.angle || 0, A = z4.map(v => v + turn + j() * s.jitA), sn = A.map(Math.sin), cs = A.map(Math.cos), P = p.map(v => Math.max(s.remapMin, c1(v))), out = []; j();
+    const turn = s.angle || 0, A = mir == null ? z4.map(v => v + turn + j() * s.jitA) : z4.map(v => v - turn - j() * s.jitA), sn = A.map(Math.sin), cs = A.map(Math.cos), P = p.map(v => Math.max(s.remapMin, c1(v))), out = []; j();
     for (let i = 0; i < n; i++) {
       const u = u0 + i * du, v = 1 - u, w0 = v * v * v / 6, w1 = (3 * u * u * u - 6 * u * u + 4) / 6, w2 = (3 * u * u - 3 * u * u * u + 3 * u + 1) / 6, w3 = u * u * u / 6, W = a => w0 * a[0] + w1 * a[1] + w2 * a[2] + w3 * a[3], G = a => -v * v / 2 * a[0] + (9 * u * u - 12 * u) / 6 * a[1] + (3 + 6 * u - 9 * u * u) / 6 * a[2] + u * u / 2 * a[3];
       let gx = G(X), gy = G(Y); const h = Math.hypot(gx, gy); if (h > 0) { gx /= h; gy /= h; } else { gx = 1; gy = 0; }
-      const f = j() * S * s.scatX, e = j() * s.scatY * S; j(); const m = 1 - j() * s.jitR; out.push([W(X) + f * gx - e * gy, W(Y) + f * gy + e * gx, W(z) * (m < 0 ? 0.01 : m), W(P), Math.atan2(W(sn), W(cs)), W(T)]); j(); j(); j(); j();
+      const f = j() * S * s.scatX, e0 = j() * s.scatY * S, e = mir == null ? e0 : -e0; j(); const m = 1 - j() * s.jitR; out.push([W(X) + f * gx - e * gy, W(Y) + f * gy + e * gx, W(z) * (m < 0 ? 0.01 : m), W(P), Math.atan2(W(sn), W(cs)), W(T)]); j(); j(); j(); j();
     }
     return out;
   }
@@ -125,7 +128,7 @@ void main() { vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2
 
   const VS_STAMP = `#version 300 es
 layout(location=0) in vec2 aQ; layout(location=1) in vec4 aA; layout(location=2) in vec4 aB; uniform vec2 uRes; out vec2 vT; out vec2 vQ; out float vP;
-void main() { float s = sin(aB.x), c = cos(aB.x); vec2 q = aQ * 2.0; vQ = vec2(c * q.x + s * q.y, s * q.x - c * q.y); gl_Position = vec4((aA.xy + vQ * aA.z) / uRes * 2.0 - 1.0, 0.0, 1.0); vT = q * 0.5 + 0.5; vP = aA.w; }`;
+void main() { float s = sin(aB.x), c = cos(aB.x); vec2 q = aQ * 2.0, g = aB.z > 0.5 ? vec2(q.x, -q.y) : q; vQ = vec2(c * g.x + s * g.y, s * g.x - c * g.y); gl_Position = vec4((aA.xy + vQ * aA.z) / uRes * 2.0 - 1.0, 0.0, 1.0); vT = q * 0.5 + 0.5; vP = aA.w; }`;
 
   const DISC = `float ring12(vec2 d) { float a = mod(atan(d.y, d.x), 0.5235988) - 0.2617994; return length(d) * cos(a) / 0.9659258; }
 `;
@@ -160,8 +163,9 @@ flat in vec2 vC; uniform float uNow; out vec4 o; void main() { float k; vec2 r =
   float edge=distance(vX,vA.xy+d*k)-r.y-fringe;
   o = vec4(edge,edge>0.0 ? 0.0 : -pressure, uNow - mix(vC.x, vC.y, w), 0.0); }`;
 
-  const FS_UV = HEAD + SEG + `out vec4 o; void main() { float k; vec2 r = seg(k); if (r.x > 1.0) discard; vec2 e = (vX - mix(vA.xy, vA.zw, k)) / (2.0 * r.y); float a = mix(vB.z, vB.w, k), s = sin(a), c = cos(a);
-  o = vec4(c * e.x + s * e.y + 0.5, 0.5 - (s * e.x - c * e.y), 0.0, 1.0); gl_FragDepth = r.x; }`;
+  // A mirrored copy marks its times negative (vC) and reads the swatch the other way across the stroke.
+  const FS_UV = HEAD + SEG + `flat in vec2 vC; out vec4 o; void main() { float k; vec2 r = seg(k); if (r.x > 1.0) discard; vec2 e = (vX - mix(vA.xy, vA.zw, k)) / (2.0 * r.y); float a = mix(vB.z, vB.w, k), s = sin(a), c = cos(a), w = s * e.x - c * e.y;
+  o = vec4(c * e.x + s * e.y + 0.5, vC.y < 0.0 ? 0.5 + w : 0.5 - w, 0.0, 1.0); gl_FragDepth = r.x; }`;
 
   const FS_DAB = HEAD + DISC + SEG + `flat in vec2 vC; uniform float uNow; out vec4 o; void main() { float r = ring12((vX - vA.xy) / vB.x); if (r > 1.0) discard; o = vec4((r - 1.0) * vB.x, -vB.z, uNow - vC.x, 0.0); }`;
 
@@ -532,7 +536,7 @@ void main() {
       for (const f of [T.f.D1, T.f.D4, T.f.TS, T.f.SW, T.f.S, T.f.NEW, T.f.F, T.f.O]) wipe(f);
       wipe(T.f.DI, [1e3, 0, 0, 0]); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     }
-    bbox.x0 = bbox.y0 = Infinity; bbox.x1 = bbox.y1 = -Infinity; segs = []; fresh = []; stamps = []; held = pend = null; stale = false; left = [[], []]; shown = true;
+    bbox.x0 = bbox.y0 = Infinity; bbox.x1 = bbox.y1 = -Infinity; segs = []; fresh = []; stamps = []; held = pend = null; stale = false; ahead = 0; left = [[], []]; shown = true;
   }
 
   let lock = false, clip = null, selT = null;
@@ -736,20 +740,20 @@ void main() {
       if (!copyNo.has(o.m)) copyNo.set(o.m, copyNo.size); const copy = copyNo.get(o.m), at = curves.get(o) || 0; curves.set(o, at + 1);
       return { n: idOf(o.profile ? 'head' + copy : 'curve' + at), k: copy };
     };
-    for (const o of copies) for (const f of WCGen.fit(bundlePath(o,L))) for (const q of WCGen.cut(f)) {
+    for (const o of copies) { const mir = spec.mirror && o.m && o.m.flip ? Math.atan2(o.m.s, o.m.c) : null; for (const f of WCGen.fit(bundlePath(o,L))) for (const q of WCGen.cut(f)) {
       const c = q.c, ra = q.a[0] / 2, rb = q.b[0] / 2, ta = q.a[2] / 60, tb = q.b[2] / 60, pv = v => Math.max(spec.remapMin, c01(v)), N = WCGen.count(c, 0.5), X = WCGen.ctl(c, 0), Y = WCGen.ctl(c, 1); let x0 = c[0], y0 = c[1];
       if (o.head) { X[0] = X[1]; Y[0] = Y[1]; }
       segs.push({ id: o.id, tick, v: [X[1], Y[1], X[2], Y[2], ra, rb, tb, ta], b: [X[0], Y[0], 2 * ta - tb], e: [X[3], Y[3], 2 * tb - ta] });
 
-      const D = WCGen.dabs(q, spec, o.gen, o.head), dab = spec.type === 1, tag = { t: tick / 60, ...tagOf(o), v: dab ? [0, 0] : [(X[2] - X[1]) / Math.max(tb - ta, 0.001), (Y[2] - Y[1]) / Math.max(tb - ta, 0.001)] };
-      if (dab) for (const [x, y, r, p, z, t] of D) { stamps.push(Object.assign([x, y, r, p, z, tick / 60, 0, 0, 0, 0], tag)); fresh.push(Object.assign([x, y, x, y, r, r, p, p, t, t], tag)); }
+      const D = WCGen.dabs(q, spec, o.gen, o.head, mir), dab = spec.type === 1, tag = { t: tick / 60, ...tagOf(o), mir: mir != null, v: dab ? [0, 0] : [(X[2] - X[1]) / Math.max(tb - ta, 0.001), (Y[2] - Y[1]) / Math.max(tb - ta, 0.001)] };
+      if (dab) for (const [x, y, r, p, z, t] of D) { stamps.push(Object.assign([x, y, r, p, z, tick / 60, mir != null ? 1 : 0, 0, 0, 0], tag)); fresh.push(Object.assign([x, y, x, y, r, r, p, p, t, t], tag)); }
       for (let i = 1; i <= N; i++) {
         const k = i / N, h = (i - 1) / N, [x, y] = WCGen.at(c, k), m = (a, b, u) => a + (b - a) * u, r = m(ra, rb, k), e = Math.max(ra, rb) + Math.min(128, Math.max(96, ra, rb)) + 2;
         if (!dab && D.length) fresh.push(Object.assign([x0, y0, x, y, m(ra, rb, h), r, pv(m(q.a[1], q.b[1], h)), pv(m(q.a[1], q.b[1], k)), m(ta, tb, h), m(ta, tb, k)], tag, { z: [m(q.a[3], q.b[3], h), m(q.a[3], q.b[3], k)] }));
         bbox.x0 = Math.min(bbox.x0, x0 - e, x - e); bbox.y0 = Math.min(bbox.y0, y0 - e, y - e); bbox.x1 = Math.max(bbox.x1, x0 + e, x + e); bbox.y1 = Math.max(bbox.y1, y0 + e, y + e); x0 = x; y0 = y;
       }
       o.head = false;
-    }
+    } }
   }
 
   function deposit(x, y, size, p, rgb, wat, flw = 1, az = 0, at = null, R = null) { if (ok && layer) held = [x, y, size, p, rgb, wat, flw, az, at, R]; }
@@ -776,6 +780,12 @@ void main() {
   const flipAll = () => { flip('V'); flip('C'); flip('R'); };
   const cur = k => T[k][T.i[k]], nxt = k => T.f[k][1 - T.i[k]], flip = k => { T.i[k] = 1 - T.i[k]; };
   function align() { if (T.i.C !== T.i.V) { [T.C[0], T.C[1]] = [T.C[1], T.C[0]]; for (const k of [0, 1]) { gl.bindFramebuffer(gl.FRAMEBUFFER, T.f.sim[k]); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, T.C[k], 0); } T.f.C.reverse(); T.i.C = T.i.V; } }
+  // ahead: pieces painted since the last collide. After an even number the last piece wrote the older buffer, so
+  // settle() copies that piece into the newer buffer and makes it current, like one more empty piece would.
+  // Odd counts are left alone. evenFix: false in a WC_SPECS entry turns it off for that brush; window.__evenFix (0/1) overrides.
+  let ahead = 0;
+  const evenOn = () => typeof window !== 'undefined' && window.__evenFix != null ? !!window.__evenFix : spec.evenFix !== false;
+  function settle() { if (ahead && !(ahead & 1) && evenOn()) { align(); sync(1 - T.i.V); flipAll(); ahead++; } }
 
   function paint(flow = true, cap = Infinity) {
     flush();
@@ -828,11 +838,11 @@ void main() {
       step(SW, 'sweep', { uOld: T[SW], uNew: T[NW], uTS: T.TS, uDist: T.DI }, u => { gl.uniform1f(u.uMany, many); gl.uniform1i(u.uSw, swt ? 1 : 0); });
     } else if (swt) {
       clear(T.f.UV); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS); gl.clearBufferfv(gl.DEPTH, 0, [1]);
-      batch(pr.uv, T.f.UV, fresh.map(v => { const c = v.slice(0, 10); c[6] = v.z[0]; c[7] = v.z[1]; return c; }), null); gl.disable(gl.DEPTH_TEST);
+      batch(pr.uv, T.f.UV, fresh.map(v => { const c = v.slice(0, 10); c[6] = v.z[0]; c[7] = v.z[1]; if (v.mir) c[8] = c[9] = -1; return c; }), null); gl.disable(gl.DEPTH_TEST);
     }
     step('D1', 'depo', { uOld: T.D1, uSweep: T[SW], uDist: T.DI, uTS: T.TS }, u => { gl.uniform1f(u.uFlow, flow); gl.uniform1f(u.uInkA, ink[3] ?? 1); gl.uniform2f(u.uPA, ...spec.pAlpha); gl.uniform1i(u.uType, spec.type); });
     step('D4', 'under', { uOld: T.D4, uC: cur('C'), uTS: T.TS, uDist: T.DI, uMix: mixTex });
-    align(); if (stale) { flipAll(); stale = false; } const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST);
+    align(); if (stale) { flipAll(); stale = false; } ahead++; const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST);
     pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform1i(u.uSpectral,medium.spectral?1:0); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); }, rects);
     pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex, uTS:T.TS, uSweep:T[SW] }, u => { time(u); gl.uniform1i(u.uType,spec.type); gl.uniform1f(u.uBloom,medium.backrun); gl.uniform1f(u.uWater, water); }, heads.map(h => h.q), (u, i) => { gl.uniform2f(u.uVel, ...heads[i].vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
     step('TS', 'time', { uTS: T.TS, uD1: T.D1, uDist: T.DI });
@@ -871,14 +881,14 @@ void main() {
     gl.bindBuffer(gl.ARRAY_BUFFER, inst); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW); gl.enable(gl.BLEND); gl.blendEquation(gl.MAX); gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(strip); gl.drawElementsInstanced(gl.TRIANGLES, strip.n, gl.UNSIGNED_SHORT, 0, L.length); gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
 
-    align(); sync(1 - T.i.V); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
+    settle(); align(); sync(1 - T.i.V); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND); gl.enable(gl.SCISSOR_TEST); gl.scissor(...q);
     const gravity = typeof wcGravityVector === "function" ? wcGravityVector() : [0, 0];
     const s = spec, common = { uRnd: rndTex, uPaper: studioPaper || paperTex };
     for (let i = 0; i < count; i++) {
       tick++; const off = [0, 1, 2, 3].map(() => Math.random());
       pass(pr.stream, T.f.S, { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uTS: T.TS, ...common }, u => { gl.uniform2f(u.uFlowParams, medium.mobility, water > 0 ? medium.backrun : 0); gl.uniform2f(u.uGravity, ...gravity); gl.uniform4f(u.uAct, s.actCanvas, 0.02, s.water, s.waterRange); gl.uniform4f(u.uSct, 1, s.scatCanvas, 0.1, 1); gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); });
       pass(pr.collide, T.f.sim[1 - T.i.V], { uV: cur('V'), uC: cur('C'), uR: cur('R'), uF: T.F, uS: T.S, uMix: mixTex, uLive: T.LV, ...common }, u => { gl.uniform2f(u.uEdge, s.edgeF, s.edgeW); gl.uniform1f(u.uBackflow,medium.backrun); gl.uniform3f(u.uMedium, medium.speed, medium.mobility, medium.sediment); gl.uniform2f(u.uDry, s.dry, s.dryRand); gl.uniform4f(u.uOff, ...off); });
-      flipAll(); stale = true;
+      flipAll(); stale = true; ahead = 0;
     }
     gl.disable(gl.SCISSOR_TEST); shown = false;
   }
@@ -932,7 +942,7 @@ void main() {
     if (!layer) return null;
     if (!ok || !gl || gl.isContextLost()) throw new Error('GPU 를 읽을 수 없어 마르지 않은 물감을 넣지 못했어요');
     flush(); const [x, y, w, h] = area(bbox); if (!(w > 0 && h > 0)) return null;
-    paint(false); shown = false; show();
+    paint(false); settle(); shown = false; show();
     if (medium.radius) feather([x,y,w,h],false);
     gl.bindFramebuffer(gl.FRAMEBUFFER, medium.radius ? T.f.X : T.f.C[T.i.C]); const px = new Uint8Array(w * h * 4); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); done();
     const rect = { x, y, w, h }, before = get(layer, rect), S = clip ? clip.getContext('2d').getImageData(x, y, w, h).data : null, out = new ImageData(new Uint8ClampedArray(before.data), w, h), d = out.data;

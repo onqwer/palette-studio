@@ -36,16 +36,20 @@ const PenTool = (() => {
   function fold(on) { settings.penPanelFold = on; const p = $('penPanel'), f = $('penFold'); p.classList.toggle('fold', on); if (f) f.setAttribute('aria-expanded', String(!on)); sum(); clampPos(); }
   const under = (s, w) => s.left > window.innerWidth / 2 ? s.right - w : s.left;
 
-  function avoid(p, r) {
+  // 패널이 놓일 세로 범위: 상단 막대 아래부터 화면 아래(홈 표시줄 안전 영역 + 8 px) 위까지.
+  // CSS #penPanel의 scroll-margin에 적힌 env()·calc 값을 px로 읽는다. 읽지 못하면 예전처럼 0 ~ innerHeight.
+  function band(p) { const cs = getComputedStyle(p); return [parseFloat(cs.scrollMarginTop) || 0, window.innerHeight - (parseFloat(cs.scrollMarginBottom) || 0)]; }
+  function avoid(p, r, hi) {
     const s = $('sidebar').getBoundingClientRect(), x = parseFloat(p.style.left) || 0, y = parseFloat(p.style.top) || 0, G = 8;
     if (!s.width || x >= s.right || x + r.width <= s.left || y >= s.bottom || y + r.height <= s.top) return;
-    if (s.bottom + G + r.height <= window.innerHeight) { p.style.left = under(s, r.width) + 'px'; p.style.top = s.bottom + G + 'px'; } else p.style.left = (s.left > window.innerWidth / 2 ? s.left - G - r.width : s.right + G) + 'px';
+    if (s.bottom + G + r.height <= hi) { p.style.left = under(s, r.width) + 'px'; p.style.top = s.bottom + G + 'px'; } else p.style.left = (s.left > window.innerWidth / 2 ? s.left - G - r.width : s.right + G) + 'px';
   }
   function clampPos() {
     const p = $('penPanel'), r = p.getBoundingClientRect(); if (!r.width) return;
+    const [lo, hi] = band(p);
     p.style.left = Math.max(0, Math.min(parseFloat(p.style.left) || 0, window.innerWidth - r.width)) + 'px';
-    p.style.top = Math.max(0, Math.min(parseFloat(p.style.top) || 0, window.innerHeight - r.height)) + 'px';
-    avoid(p, r);
+    p.style.top = Math.max(lo, Math.min(parseFloat(p.style.top) || 0, hi - r.height)) + 'px';
+    avoid(p, r, hi);
   }
   function initPos() {
     const p = $('penPanel'), g = p.querySelector('.pen-grip'), pos = settings.penPanelPos, sb = $('sidebar').getBoundingClientRect(); let from = null;

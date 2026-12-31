@@ -153,7 +153,7 @@ function featherSelection() {
 function layerPixelOp(L, label, fn) {
   if (layerLocked()) return;
   if (nonPixel(activeLayer())) return activeLayer().text ? undefined : toast('픽셀 레이어를 선택하세요');
-  const before = L.ctx.getImageData(0, 0, doc.w, doc.h); fn(L);
+  liveBake(); const before = L.ctx.getImageData(0, 0, doc.w, doc.h); fn(L);
   const a = L.ctx.getImageData(0, 0, doc.w, doc.h);
   history.push(pixelEntry(L, { x: 0, y: 0, w: doc.w, h: doc.h }, before, a, label)); refreshAll();
 }
@@ -182,7 +182,7 @@ function selectionToLayer(cut) {
   if (nonPixel(activeLayer())) return activeLayer().text ? undefined : toast('픽셀 레이어를 선택하세요');
   if (!selection) return toast('먼저 영역을 선택하세요');
   if (doc.layers.length >= maxLayers()) return toast('레이어 한도 도달');
-  const S = activeLayer();
+  liveBake(); const S = activeLayer();
   const before = cut ? S.ctx.getImageData(0, 0, doc.w, doc.h) : null;
   const beforeList = doc.layers.slice(), beforeActive = doc.active;
   const L = newLayer(S.name + (cut ? ' 잘라냄' : ' 복사')); L.gid = S.gid || null;
@@ -493,7 +493,7 @@ function commitTextFloat(f) {
   refreshAll();
 }
 function liftFloat() {
-  if (floatState) return true;
+  if (floatState) return true; liveBake();
   if (Groups.on()) {
     const Ls = doc.layers.filter(l => l.gid === Groups.on() && !l.adjustment);
     if (groupOf(activeLayer()).locked || Ls.some(l => l.locked)) { toast('잠긴 그룹을 변환할 수 없음'); return false; } if (groupOf(activeLayer()).visible === false) { toast('숨긴 그룹을 변환할 수 없음'); return false; }
@@ -815,7 +815,7 @@ overlayFns.push((ctx, scale) => {
 });
 
 const _undo = history.doUndo.bind(history);
-history.doUndo = function () { if (floatState) { cancelFloat(); if (tool === 'move') selectTool(moveReturnTool); return; } _undo(); };
+history.doUndo = function () { if (historyHeld(false)) return; if (floatState) { cancelFloat(); if (tool === 'move') selectTool(moveReturnTool); return; } _undo(); };
 
 
 function pseudoStroke(kind, bbox) {
@@ -836,7 +836,7 @@ function fillPaint(d, cover, F, { under, keep, lock, erase }) {
 }
 function fillAt(pt, tol, contiguous) {
   if (Groups.on()) return toast('이 유형의 레이어를 채울 수 없음');
-  const L = activeLayer(), erase = TouchKey.first, sel = selection ? selection.mask.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, doc.w, doc.h).data : null, vec = !!L.vec, all = !vec && opts.fillAll;
+  liveBake(); const L = activeLayer(), erase = TouchKey.first, sel = selection ? selection.mask.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, doc.w, doc.h).data : null, vec = !!L.vec, all = !vec && opts.fillAll;
   if (vec) { tol = 32; contiguous = true; }
   const src = sourcePixels(all), fm = floodMask(src, pt.x, pt.y, tol, contiguous, sourceIsMask(all), sel);
   if (!fm) return toast('이 영역을 채울 수 없음');
@@ -962,7 +962,7 @@ function dropEnd(st, commit) {
       if (Math.hypot(e.clientX - st.x0, e.clientY - st.y0) < 8) return;
       if (layerLocked('잠긴 레이어에 드로잉할 수 없음')) { cdrop.st = null; return; }
       if (nonPixel(activeLayer()) || !activeLayer().visible) { toast('보이는 픽셀 레이어를 선택하세요'); cdrop.st = null; return; }
-      st.drag = true; cdrop.justDragged = true;
+      liveBake(); st.drag = true; cdrop.justDragged = true;
       if (typeof closePanels === 'function') closePanels();
       dropDot.style.background = settings.color; dropDot.style.display = 'block';
     }
@@ -1097,7 +1097,7 @@ $('btnAdjust').onclick = () => { if ($('panelAdjust').classList.contains('hidden
 
 
 window.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT') return;
+  if (typingKey(e)) return;
   const k = e.key.toLowerCase(), mod = e.metaKey;
   if (mod && k === 'a') { e.preventDefault(); selectAll(); }
   else if (mod && k === 'd') { e.preventDefault(); deselect(); }

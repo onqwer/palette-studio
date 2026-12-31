@@ -1,6 +1,6 @@
 
 
-const VERSION = 'palette-studio-v0.1.35';
+const VERSION = 'palette-studio-v0.1.36';
 const SHELL = [
   'assets/studio/prev/phys-oil-filbert.png',
   'assets/studio/prev/phys-oil-flat.png',
@@ -134,7 +134,9 @@ self.addEventListener('fetch', e => {
 
   // 화면(index.html)과 ?v= 없는 파일: 망을 먼저 보고 4초 뒤에는 이 판의 캐시로 넘어간다. 망에서 받은 것은 캐시에 넣지 않는다.
   // 망의 index.html이 이 판보다 옛 판이면(CDN에 남은 사본) 이 판의 index.html을 준다. 옛 판의 파일은 더는 어디에도 없기 때문이다.
+  // 서버가 404나 503을 주면 오류 화면 대신 이 판의 캐시를 준다. 캐시에도 없으면 받은 응답을 그대로 준다.
   const net = fetch(req, { cache: 'no-cache' }).then(async r => {
+    if (shell && r.status >= 400) return (await own(req)) || r;
     quiet = 0;
     if (page && shell && r.ok) {
       const m = (await r.clone().text()).match(/\?v=([\d.]+)/);

@@ -66,7 +66,7 @@ const PackFile = {
 };
 
 const LocalFile = {
-  EXT: '.palette', SKIP: ['lastDoc', 'brushBackup'],
+  EXT: '.palette', BACK: 'back', SKIP: ['lastDoc', 'brushBackup'],
   day: () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}${z(d.getMinutes())}`; },
   info: kind => PackFile.record({ k: 'info', kind }, { app: APP_VERSION, made: Date.now() }),
 
@@ -80,11 +80,20 @@ const LocalFile = {
     return PackFile.record({ k: 'settings' }, v);
   },
   async storeRecords(name) { const out = [], ids = await idbS(name, 'readonly', st => st.getAllKeys()); for (const id of ids) { const r = await idbS(name, 'readonly', st => st.get(id)); if (r) out.push(PackFile.record({ k: name, id: r.id, name: r.name || '' }, r)); } return out; },
+  // The open drawing straight from the screen when the browser storage refuses it, so a file can still be made.
+  async unsaved(what) {
+    const s = await settleSave(); if (s.ok) return null;
+    if (s.reason !== 'error' || !doc) throw new Error(leaveMsg(s, what));
+    return docRecordOf(doc);
+  },
   async docBlob(id) {
+    let rec = null;
     if (doc && doc.id === id) {
-      if (!await idb('readonly', st => st.getKey(id))) scheduleAutosave();
-      const s = await settleSave(); if (!s.ok) throw new Error(leaveMsg(s, '파일로 만들지')); }
-    const rec = await idb('readonly', st => st.get(id)); if (!rec) throw new Error('작품을 찾지 못했어요');
+      let has = false; try { has = !!await idb('readonly', st => st.getKey(id)); } catch (err) { console.error(err); }
+      if (!has) scheduleAutosave();
+      rec = await this.unsaved('파일로 만들지');
+      id = doc ? doc.id : id; }   // a save from a second window may have moved the edits to a copy
+    rec ||= await idb('readonly', st => st.get(id)); if (!rec) throw new Error('작품을 찾지 못했어요');
     const text = JSON.stringify(rec.layers.map(l => l.text || 0));
     return { name: exportName(rec.name), blob: PackFile.file([this.info('doc'), ...this.docRecords(rec), ...await this.fontRecords(r => text.includes(r.id))]) };
   },
@@ -93,9 +102,9 @@ const LocalFile = {
     for (const n of ['brushes', 'palettes', ...(all ? ['templates'] : [])]) out.push(...await this.storeRecords(n));
     out.push(...await this.fontRecords(() => true));
     if (all) {
-      const s = await settleSave(); if (!s.ok) throw new Error(leaveMsg(s, '백업하지'));
-      const ids = (await idbList('docs')).filter(r => !r.trashed).map(r => r.id); let n = 0;
-      for (const id of ids) { say(`작품 담는 중… ${++n}/${ids.length}`); const r = await idb('readonly', st => st.get(id)); if (r) out.push(...this.docRecords(r)); }
+      const live = await this.unsaved('백업하지');
+      const ids = (await idbList('docs')).filter(r => !r.trashed).map(r => r.id); let n = 0; if (live && !ids.includes(live.id)) ids.push(live.id);
+      for (const id of ids) { say(`작품 담는 중… ${++n}/${ids.length}`); const r = live && live.id === id ? live : await idb('readonly', st => st.get(id)); if (r) out.push(...this.docRecords(r)); }
     }
     return PackFile.file(out);
   },
@@ -129,10 +138,19 @@ const LocalFile = {
   },
 
   async putDoc(f, e, seq, one) {
-    const old = await idb('readonly', st => st.get(e.meta.id)); if (old && !one && (e.meta.folder || (old.updated || 0) === e.meta.updated)) return null;
-    const rec = await PackFile.load(f, e); if (!rec.folder) await stageRecord(rec);
+    const old = await idb('readonly', st => st.get(e.meta.id));
+    // The same work is already here. If it is in the trash, bring it back instead of reporting it as present.
+    if (old && !one && (e.meta.folder || (old.updated || 0) === e.meta.updated)) {
+      const above = !e.meta.folder && await inTrash(old.dir); if (!old.trashed && !above) return null;
+      await Gallery.edit([old.id], r => { delete r.trashed; if (above) delete r.dir; }); return this.BACK;
+    }
+    const rec = await PackFile.load(f, e);
+    if (!rec || typeof rec !== 'object' || !!rec.folder !== !!e.meta.folder) throw new Error('작품 기록이 손상됐어요');
+    rec.id = e.meta.id;   // the id checked above; another id inside the file would overwrite that artwork
+    if (!rec.folder) await stageRecord(rec);
     if (old) { rec.id = 'd' + (Date.now() + seq).toString(36); rec.name = (rec.name || '') + ' (불러옴)'; }
     if (one) { delete rec.dir; delete rec.pinned; if (galDir()) rec.dir = galDir(); }
+    if (!rec.folder && await inTrash(rec.dir)) delete rec.dir;
     delete rec.trashed; await idb('readwrite', st => st.put(rec));
     return rec.id;
   },
@@ -145,22 +163,32 @@ const LocalFile = {
   },
   restore(f, list) {
     return this.busy('불러오는 중…', async () => {
-      const set = list.find(e => e.meta.k === 'settings'); if (set) { const s = await settleSave(); if (!s.ok) throw new Error(leaveMsg(s, '불러오지')); }
-      let put = 0, had = 0, bad = 0, i = 0; put += await this.putFonts(f, list);
+      // Settings, brushes and palettes take effect by opening the app again: save the open artwork first.
+      const set = list.find(e => e.meta.k === 'settings'), again = !!set || list.some(e => e.meta.k === 'brushes' || e.meta.k === 'palettes');
+      if (again) { const s = await settleSave(); if (!s.ok) throw new Error(leaveMsg(s, '불러오지')); }
+      let put = 0, had = 0, back = 0, bad = 0, i = 0; put += await this.putFonts(f, list);
       const work = list.filter(e => ['docs', 'templates', 'brushes', 'palettes'].includes(e.meta.k)).sort((a, b) => !!b.meta.folder - !!a.meta.folder);
+      // Folders come first. Once all are in, one whose parent is still in the trash moves to the top level, so what it holds shows.
+      const dirs = [], lift = async () => { for (const id of dirs.splice(0)) { const r = await idb('readonly', st => st.get(id)); if (r && await inTrash(r.dir)) await Gallery.edit([id], x => { delete x.dir; }); } };
       for (const e of work) {
         progress(`불러오는 중… ${++i}/${work.length}`);
         try {
-          if (e.meta.k === 'docs') { if (await this.putDoc(f, e, i)) put++; else had++; continue; }
+          if (!e.meta.folder) await lift();
+          if (e.meta.k === 'docs') { const r = await this.putDoc(f, e, i); if (e.meta.folder) dirs.push(r && r !== this.BACK ? r : e.meta.id); if (r === this.BACK) back++; else if (r) put++; else had++; continue; }
           if (await idbS(e.meta.k, 'readonly', st => st.get(e.meta.id))) { had++; continue; }
           const r = await PackFile.load(f, e); await idbS(e.meta.k, 'readwrite', st => st.put(r)); put++;
         } catch (err) { console.error('불러오기', e.meta, err); bad++; }
       }
-      const msg = `${put}개를 불러왔어요` + (had ? `, 이미 있던 ${had}개는 그대로` : '') + (bad ? `, ${bad}개는 읽지 못했어요` : '');
+      await lift();
+      const msg = [(put || !back) && `${put}개를 불러왔어요`, back && `삭제된 항목에서 ${back}개를 되돌렸어요`, had && `이미 있던 ${had}개는 그대로`, bad && `${bad}개는 읽지 못했어요`].filter(Boolean).join(', ');
       const restored = set && await PackFile.load(f, set);
       if (restored) await BrushShelf.importItems(restored.materials);
       if (restored) for (const [k, v] of Object.entries(restored)) if (k.startsWith('palette.') && !this.SKIP.includes(k.slice(8)) && typeof v === 'string') localStorage.setItem(k, v);
-      if (set || work.some(e => e.meta.k === 'brushes' || e.meta.k === 'palettes')) { alert(msg + '\n앱을 다시 엽니다.'); location.reload(); return; }
+      if (again) {
+        const s = await settleSave();   // nothing new should be open, but never reload over unsaved edits
+        if (!s.ok) { alert(msg + '\n작품을 저장하지 못해 앱을 다시 열지 않았어요. 저장한 뒤 앱을 닫았다 열면 적용돼요.'); return; }
+        alert(msg + '\n앱을 다시 엽니다.'); location.reload(); return;
+      }
       toast(msg); if (!$('gallery').classList.contains('hidden')) showGallery();
     });
   },

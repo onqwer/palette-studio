@@ -137,11 +137,13 @@ var Liquify = {
   },
   soon() { if (this.raf) return; this.raf = requestAnimationFrame(() => { this.raf = 0; const s = this.on; if (!s) return; if (s.stroke && s.stroke.dt < Infinity) { const [x, y, p] = s.stroke.at; LiquifyCore.to(s.stroke, x, y, p, performance.now() / 1000, false); this.soon(); } this.redraw(); }); },
   keep() { const s = this.on; s.undo.push(s.g.M.slice()); if (s.undo.length > 20) s.undo.shift(); s.redo = []; },
-  step(a, b) { const s = this.on, m = s[a].pop(); if (!m) return; s[b].push(s.g.M.slice()); s.g.M.set(m); this.redraw(); },
-  reset() { if (!this.on.g.M.some(v => v)) return; this.keep(); this.on.g.M.fill(0); this.redraw(); },
+  step(a, b) { const s = this.on, m = s[a].pop(); if (!m) return; s[b].push(s.g.M.slice()); s.g.M.set(m); this.redraw(); scheduleAutosave(); },
+  result(L) { const s = this.on; if (!s || s.L !== L) return null; if (this.raf) this.redraw(); return L._preview; },
+  reset() { if (!this.on.g.M.some(v => v)) return; this.keep(); this.on.g.M.fill(0); this.redraw(); scheduleAutosave(); },
   end(apply) {
     const s = this.on; if (!s) return; this.on = null; if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; const p = s.L._preview; s.L._preview = null;
     if (apply && p && s.doc === doc && doc.layers.includes(s.L)) { const x = s.L.ctx, r = { x: 0, y: 0, w: doc.w, h: doc.h }, b = x.getImageData(0, 0, r.w, r.h); x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.globalCompositeOperation = 'copy'; x.drawImage(p, 0, 0); x.restore(); history.push(pixelEntry(s.L, r, b, x.getImageData(0, 0, r.w, r.h), '유동화')); }
+    else if (s.doc === doc && (s.undo.length || s.redo.length)) scheduleAutosave(); // a save may hold the result that was just dropped
     s.P.free(); refreshAll();
   },
   bar() {
@@ -164,10 +166,10 @@ extTools.liquify = {
     for (const c of evs.length ? evs : [e]) { const q = c === e ? pt : (v => toDoc(v.x, v.y))(spOf(c)); if (q.x === s.stroke.at[0] && q.y === s.stroke.at[1]) continue; LiquifyCore.to(s.stroke, q.x, q.y, this.at(c), performance.now() / 1000); }
     Liquify.soon();
   },
-  up(pt) { const s = Liquify.on; if (!s || !s.stroke) return; const k = s.stroke; if (!k.total) LiquifyCore.to(k, k.at[0], k.at[1], k.at[2], performance.now() / 1000); s.stroke = null; Liquify.soon(); },
+  up(pt) { const s = Liquify.on; if (!s || !s.stroke) return; const k = s.stroke; if (!k.total) LiquifyCore.to(k, k.at[0], k.at[1], k.at[2], performance.now() / 1000); s.stroke = null; Liquify.soon(); scheduleAutosave(); },
   cancel() { const s = Liquify.on; if (!s || !s.stroke) return; s.stroke = null; s.g.M.set(s.undo.pop()); Liquify.redraw(); },
 };
-{ const u = history.doUndo, r = history.doRedo; history.doUndo = function () { if (Liquify.on) return Liquify.step('undo', 'redo'); u.call(this); }; history.doRedo = function () { if (Liquify.on) return Liquify.step('redo', 'undo'); r.call(this); }; }
+{ const u = history.doUndo, r = history.doRedo; history.doUndo = function () { if (historyHeld(false)) return; if (Liquify.on) return Liquify.step('undo', 'redo'); u.call(this); }; history.doRedo = function () { if (historyHeld(true)) return; if (Liquify.on) return Liquify.step('redo', 'undo'); r.call(this); }; }
 overlayFns.push((ctx, scale) => {
   const s = Liquify.on; if (!s || !s.stroke) return; const [x, y] = s.stroke.at; ctx.beginPath(); ctx.arc(x, y, opts.liq.size / 2, 0, Math.PI * 2); ctx.lineWidth = 2 / scale; ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.stroke(); ctx.lineWidth = 1 / scale; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.stroke();
 });

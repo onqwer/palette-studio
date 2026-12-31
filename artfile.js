@@ -197,7 +197,7 @@ function blendOf(L) {
 const num = (v, d) => typeof v === 'number' && isFinite(v) ? v : d;
 const str = v => typeof v === 'string' ? v : (v instanceof Uint8Array ? new TextDecoder().decode(v) : '');
 
-async function read(file, onProgress = () => {}) {
+async function read(file, onProgress = () => {}, fits = () => {}) {
   const z = await unzip(await file.arrayBuffer());
   const arch = await z.get('Document.archive');
   if (!arch) throw new Error('Document.archive가 없습니다. .procreate 파일이 맞나요?');
@@ -207,6 +207,7 @@ async function read(file, onProgress = () => {}) {
   const W = Math.round(+m[1]), H = Math.round(+m[2]), TS = num(D.tileSize, 256);
   const cols = Math.ceil(W / TS), rows = Math.ceil(H / TS);
   if (!(W > 0 && H > 0 && W <= 32768 && H <= 32768 && TS >= 16)) throw new Error('캔버스 크기가 잘못됐어요');
+  fits(W, H);
   const notes = [];
 
   const flat = [];
@@ -506,12 +507,13 @@ function showMerged(layers, groups, canvas) {
   let run = null, n = 0; const out = layers.map(L => { if (L.gid) { run = null; return L; } if (!run) { run = 'gp' + (++n) + '_' + Date.now().toString(36); groups[run] = { name: '효과 전 레이어' + (n > 1 ? ' ' + n : ''), visible: false, opacity: 1, blend: 'passthrough' }; } return { ...L, gid: run }; });
   return [...out, { name: 'Ps', canvas, visible: true, opacity: 1, blend: 'source-over', clip: false, alphaLock: false, mask: null, maskOn: true, gid: null }];
 }
-async function read(file) {
+async function read(file, fits = () => {}) {
   const b = new Uint8Array(await file.arrayBuffer()), r = new Rd(b), notes = [];
   if (r.str(4) !== '8BPS') throw new Error('PSD 파일이 아니에요');
   const ver = r.u16(); if (ver !== 1) throw new Error('PSB(대형 문서)는 아직 읽지 못해요');
   r.take(6); const nCh = r.u16(), H = r.u32(), W = r.u32(), depth = r.u16(), mode = r.u16();
   if (!(W > 0 && H > 0 && W <= 30000 && H <= 30000)) throw new Error('캔버스 크기가 잘못됐어요');
+  fits(W, H);
   if ((depth !== 8 && depth !== 16) || mode !== 3) throw new Error(`RGB 8·16비트 PSD 만 읽을 수 있어요 (지금: ${depth}비트, 색상 모드 ${mode})`);
   r.take(r.u32()); const real = realMerged(r.take(r.u32())); let clear = false, drawn = false;
   const lmLen = r.u32(), lmEnd = r.p + lmLen, recs = [];

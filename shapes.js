@@ -112,6 +112,14 @@ const Shapes = (() => {
     else { const k = Math.min(doc.w, doc.h) / 3 / Math.max(def.vw, def.vh); cur = { doc, def, cx: doc.w / 2, cy: doc.h / 2, w: def.vw * k, h: def.vh * k, rot: 0, flip: false }; prev = null; }
     settings.shapeId = def.id; saveSettings(); showBar(); requestRender();
   }
+  // A shape is placed on one artwork and drawn only there. Once another artwork is open, the old shape is
+  // dropped and a fresh one is placed here, so the bar never fills a shape the user cannot see.
+  function onThisDoc(say) {
+    if (!cur || cur.doc === doc) return !!cur;
+    const d = cur.def; cur = null; prev = null; drag = null;
+    if (doc && tool === 'shape') { place(d); if (say) toast('이 작품에 모양을 새로 놓았어요 — 위치를 확인한 뒤 다시 누르세요'); }
+    return false;
+  }
 
   function matrix(c = cur) {
     return new DOMMatrix().translate(c.cx, c.cy).rotate(c.rot * 180 / Math.PI).scale(c.flip ? -1 : 1, 1)
@@ -160,7 +168,7 @@ const Shapes = (() => {
     again() { if ($('panelShape').classList.contains('hidden')) openPanel(); else closePanel(); },
     leave() { closePanel(); $('toolOpts').classList.add('hidden'); drag = null; requestRender(); },
     down(pt) {
-      if (!cur) return;
+      if (!onThisDoc(false)) return;
       const l = local(pt), k = 1 / scaleNow(), rr = (HS + 8) * k;
       for (const [t, hx, hy] of handles()) if (Math.hypot(l.x - hx, l.y - hy) <= rr) { drag = { t, u: [Math.sign(hx), Math.sign(hy)], start: { ...cur }, p0: pt }; return; }
       if (Math.abs(l.x) <= cur.w / 2 && Math.abs(l.y) <= cur.h / 2) { drag = { t: 'm', start: { ...cur }, p0: pt }; return; }
@@ -191,7 +199,7 @@ const Shapes = (() => {
     return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
   }
   function paint(erase) {
-    if (!cur) return;
+    if (!onThisDoc(true)) return;
     if (typeof liveBake === 'function') liveBake();
     if (typeof Groups !== 'undefined' && !Groups.out()) return;
     const L = typeof paintTarget === 'function' ? paintTarget() : activeLayer(), r = bboxRect();
@@ -207,13 +215,15 @@ const Shapes = (() => {
     }
     const before = L.ctx.getImageData(r.x, r.y, r.w, r.h);
     const x = L.ctx; x.save(); if (!erase) x.globalAlpha = inkAlpha(L);
-    if (selection) {
+    // With read noise the shape goes on its own canvas first, so that the shift stays off the art inside its box.
+    if (selection || readNoise()) {
       const t = mk(r.w, r.h), tx = t.getContext('2d');
-      tx.translate(-r.x, -r.y); tx.fillStyle = '#000'; for (const p of fillPaths()) p.fill(tx);
-      tx.setTransform(1, 0, 0, 1, 0, 0); tx.globalCompositeOperation = 'destination-in'; tx.drawImage(selection.mask, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h);
+      tx.translate(-r.x, -r.y); tx.fillStyle = selection || erase ? '#000' : color; for (const p of fillPaths()) p.fill(tx);
+      tx.setTransform(1, 0, 0, 1, 0, 0);
+      if (selection) { tx.globalCompositeOperation = 'destination-in'; tx.drawImage(selection.mask, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h); }
       x.globalCompositeOperation = erase ? 'destination-out' : (L.alphaLock ? 'source-atop' : 'source-over');
-      if (!erase) { tx.globalCompositeOperation = 'source-in'; tx.fillStyle = color; tx.fillRect(0, 0, r.w, r.h); }
-      x.drawImage(t, r.x, r.y);
+      if (selection && !erase) { tx.globalCompositeOperation = 'source-in'; tx.fillStyle = color; tx.fillRect(0, 0, r.w, r.h); }
+      x.drawImage(settle(t), r.x, r.y);
     } else {
       x.globalCompositeOperation = erase ? 'destination-out' : (L.alphaLock ? 'source-atop' : 'source-over');
       x.fillStyle = erase ? '#000' : color; for (const p of fillPaths()) p.fill(x);
@@ -224,15 +234,15 @@ const Shapes = (() => {
     refreshAll(); if (typeof refreshLayerThumbs === 'function') refreshLayerThumbs();
   }
   function toSelection() {
-    if (!cur) return;
+    if (!onThisDoc(true)) return;
     const p = docPath(), m = mk(doc.w, doc.h), x = m.getContext('2d'); x.fillStyle = '#fff'; p.fill(x);
     applySelectionMask(m, plain(cur.def) ? p.list[0].p : null); selectTool('select');
   }
-  function toMask() { if (!cur) return; const m = mk(doc.w, doc.h), x = m.getContext('2d'); x.fillStyle = '#fff'; for (const p of fillPaths()) p.fill(x); Masks.add(m); }
+  function toMask() { if (!onThisDoc(true)) return; const m = mk(doc.w, doc.h), x = m.getContext('2d'); x.fillStyle = '#fff'; for (const p of fillPaths()) p.fill(x); Masks.add(m); }
 
   let barFor = null; const inMask = () => !!(doc.maskEdit && activeLayer().mask);
   function showBar() {
-    const flip = { label: '↔ 뒤집기', act: () => { if (cur) { cur.flip = !cur.flip; requestRender(); } } };
+    const flip = { label: '↔ 뒤집기', act: () => { if (onThisDoc(true)) { cur.flip = !cur.flip; requestRender(); } } };
     optsBar((barFor = inMask()) ? [{ label: '표시', act: () => paint(TouchKey.first) }, { label: '숨기기', act: () => paint(true) }, '|', flip]
       : [{ label: '🪣 채우기', act: () => paint(TouchKey.first) }, { label: '⌫ 지우기', act: () => paint(true) }, { label: '◩ 마스크', act: toMask }, { label: '⬚ 선택', act: toSelection }, '|', flip]);
   }
@@ -283,6 +293,7 @@ const Shapes = (() => {
 
 
   overlayFns.push((ctx, scale) => {
+    if (cur && cur.doc !== doc && tool === 'shape' && $('gallery').classList.contains('hidden')) setTimeout(() => { if ($('gallery').classList.contains('hidden')) onThisDoc(false); });
     if (!cur || cur.doc !== doc || tool !== 'shape') return; if (barFor !== inMask()) showBar();
     ctx.save();
     ctx.globalAlpha = 0.5; ctx.fillStyle = '#6e6e6e'; for (const p of fillPaths()) p.fill(ctx); ctx.globalAlpha = 1;

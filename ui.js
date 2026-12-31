@@ -297,6 +297,7 @@
   $('csOk').onclick = () => {
     const r = csGet(); if (r.error) return toast(r.error);
     const n = doc.layers.length, max = maxLayers(r.w, r.h); if (n > max) return toast(`이 크기에서는 레이어 ${max}개까지 쓸 수 있어요 (지금 ${n}개)`);
+    const big = sizeProblem(r.w, r.h); if (big) return toast(big);
     if (!canvasFits(r.w, r.h)) return toast(`이 기기에서는 ${r.w} × ${r.h} 크기를 만들 수 없어요`);
     $('csBox').classList.add('hidden'); if (canvasResize(r.w, r.h) && tool !== 'move') toast('캔버스 크기를 바꿨어요');
   };

@@ -42,6 +42,15 @@ button img { width: 22px; height: 22px; display: block; margin: auto; pointer-ev
 #topbar button { color: var(--icon); min-width: 44px; min-height: 44px; padding: 0; }
 #docTitle { font-size: 15px; color: var(--text); white-space: nowrap; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; }
 #zoomLabel { font-size: 12px; background: var(--g-e6); border-radius: 4px; padding: 4px 8px; color: var(--text); min-width: 48px; text-align: center; }
+/* 좁은 창(Split View·Slide Over): 가운데 제목·배율이 오른쪽 버튼(6 × 44 + 간격 = 284 px)을 덮지 않게 한다. 1110 px 이상은 그대로. */
+@media (max-width: 1109.98px) { #docTitle { max-width: min(40vw, calc(100vw - 662px)); } }
+@media (max-width: 759.98px) {
+  #topbar .group.mid { position: static; transform: none; flex: 1 1 0; min-width: 0; margin: 0 6px; gap: 8px; justify-content: center; overflow: hidden; }
+  #docTitle { flex: 0 1 auto; min-width: 0; max-width: none; }
+  #zoomLabel { flex: none; }
+}
+@media (max-width: 459.98px) { #zoomLabel { display: none; } }
+@media (max-width: 359.98px) { #topbar .group { gap: 0; } #topbar .group.mid { display: none; } }
 
 
 #toolrail {
@@ -90,6 +99,9 @@ body.mask-edit :is(#btnLive, #btnVector, #btnEraser, #btnSmudge, #btnText) { opa
 .vslider .val { position: absolute; top: 5px; width: 100%; text-align: center; font-size: 11px; color: var(--text); pointer-events: none; font-weight: 600; }
 #opacitySlider { background: repeating-conic-gradient(#d8d8d8 0 25%, #f4f4f4 0 50%) 0 0/8px 8px; }
 #opacitySlider .fill { background: rgba(60,60,60,.55); }
+/* 어두운 테마: 흰 값 글씨(--text)가 밝은 체커 위에서 안 보이던 문제 → 체커와 채움을 어두운 톤으로 */
+:root.dark #opacitySlider { background: repeating-conic-gradient(#3a3a3a 0 25%, #4a4a4a 0 50%) 0 0/8px 8px; }
+:root.dark #opacitySlider .fill { background: rgba(160,160,160,.5); }
 
 .dyn-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
 .dyn-label { font-size: 12px; color: var(--muted); flex: 0 0 54px; }
@@ -124,6 +136,8 @@ body.mask-edit :is(#btnLive, #btnVector, #btnEraser, #btnSmudge, #btnText) { opa
   user-select: none;
 }
 #penPanel.hidden { display: none; }
+/* pentool.js clampPos가 읽는 위아래 여백: 상단 막대 아래 4 px, 화면 아래(홈 표시줄 안전 영역) 위 8 px */
+#penPanel { scroll-margin: calc(var(--hdr) + var(--safe-t) + 4px) 0 calc(8px + env(safe-area-inset-bottom, 0px)) 0; }
 
 #penPanel.fold { gap: 4px; padding-bottom: 6px; }
 #penPanel.fold .pen-section { display: none; }

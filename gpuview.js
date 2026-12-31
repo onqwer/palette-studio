@@ -21,7 +21,8 @@ const GPUView = (() => {
   let RS = null, SC = null, spare = null, hiOn = false, VM = null, hiNear = false, hiAt = 0;
   let compLevels = 1, compMipsDirty = true;
   let lutTex = null, lutOf = null;
-  let tex = new Map();
+  // Canvas copies on the GPU. The key keeps its canvas alive too, so copies the last frame did not use go once they pass IDLE.
+  const IDLE = 48e6; let tex = new Map(), frame = 0;
   let lastSig = '';
   const region = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   let subRectOK = true;
@@ -397,6 +398,7 @@ void main() { o = uColor; }`, ['uColor']);
       gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGBA8, c.width, c.height);
       e = { t, w: c.width, h: c.height, d: null, mips: levels > 1 }; tex.set(c, e);
     }
+    e.f = frame;
     gl.bindTexture(gl.TEXTURE_2D, e.t);
     const f = filter || gl.NEAREST;
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, e.mips && f === gl.LINEAR ? gl.LINEAR_MIPMAP_LINEAR : f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f);
@@ -419,6 +421,13 @@ void main() { o = uColor; }`, ['uColor']);
     if (e.mips) gl.generateMipmap(gl.TEXTURE_2D);
     stats.uploads++; stats.uploadPx += full ? e.w * e.h : (x1 - x0) * (y1 - y0);
     return e.t;
+  }
+  const texBytes = e => e.w * e.h * (e.mips ? 16 / 3 : 4);
+  function trim(limit = IDLE) {
+    let sum = 0; const old = []; for (const [c, e] of tex) if (e.f !== frame) { sum += texBytes(e); old.push([c, e]); }
+    if (sum <= limit) return;
+    old.sort((a, b) => a[1].f - b[1].f);
+    for (const [c, e] of old) { if (sum <= limit) break; gl.deleteTexture(e.t); tex.delete(c); sum -= texBytes(e); }
   }
   function forget(c) { const e = tex.get(c); if (e) { gl.deleteTexture(e.t); tex.delete(c); } }
 
@@ -575,7 +584,7 @@ void main() { o = uColor; }`, ['uColor']);
   function render(o) {
     if (!ok || lost) return false;
     const t0 = performance.now();
-    const { doc } = o;
+    const { doc } = o; frame++;
     if (canvas.width !== o.viewW || canvas.height !== o.viewH) { canvas.width = o.viewW; canvas.height = o.viewH; }
     viewW = o.viewW; viewH = o.viewH; groups = o.groups || null; bgClear = o.checker ? null : o.bg;
     ensureDoc(doc.w, doc.h);
@@ -633,12 +642,14 @@ void main() { o = uColor; }`, ['uColor']);
     draw();
     if (v.level) gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
     SC = null; if (hi) { swap(); SC = null; hiOn = false; }
-    stats.frames++; stats.lastMs = performance.now() - t0;
+    trim(); stats.frames++; stats.lastMs = performance.now() - t0;
     return true;
   }
 
   return {
     init, render, forget, stats, viewFilter,
+    // Another drawing is opened: nothing of the last one is needed.
+    clear() { if (ok && !lost) { frame++; trim(0); } },
 
     touch(c, r) { c.__gpuPatched = true; const e = tex.get(c); if (!e || e.d === null) return; if (!r) e.d = null; else e.d = e.d ? { x0: Math.min(e.d.x0, r.x0), y0: Math.min(e.d.y0, r.y0), x1: Math.max(e.d.x1, r.x1), y1: Math.max(e.d.y1, r.y1) } : { ...r }; },
     get ready() { return ok && !lost; },
@@ -647,6 +658,18 @@ void main() { o = uColor; }`, ['uColor']);
     set onLost(f) { onLost = f; }, set onRestore(f) { onRestore = f; },
     simulateLoss(ms = 300) { const ext = gl && gl.getExtension('WEBGL_lose_context'); if (!ext) return false; ext.loseContext(); setTimeout(() => ext.restoreContext(), ms); return true; },
     invalidate() { lastSig = ''; },
+
+    // First pixel of a canvas as [r, g, b, a], or null when the GPU cannot read it.
+    pixel(c) {
+      let t = null, f = null;
+      try {
+        gl.activeTexture(gl.TEXTURE7); t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c);
+        f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+        const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
+      } catch (err) { console.error('GPU 화소 읽기', err); return null; }
+      finally { gl.bindFramebuffer(gl.FRAMEBUFFER, null); if (f) gl.deleteFramebuffer(f); if (t) gl.deleteTexture(t); }
+    },
 
     readComp(x, y, w, h) { const px = new Uint8Array(w * h * 4); gl.bindFramebuffer(gl.FRAMEBUFFER, COMP.f); gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null); return px; },
   };

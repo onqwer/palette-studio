@@ -15,6 +15,13 @@ const Oil = (() => {
     const clock = l.oilClock;
     return clock?.duration ? Math.min(1,Math.max(0,1-(now-clock.start)/clock.duration)) : 1;
   }
+  // The layer's clock after a committed stroke. Moisture belongs to the layer, so a brush
+  // with automatic drying off leaves the clock as it was and dried paint stays dry.
+  function clockAfter(prior, drying, dry, now = Date.now()) {
+    const duration = drySeconds(drying)*1000;
+    if (!duration) return prior || null;
+    return dry ? null : { start:now, duration };
+  }
   const spec = (name, file, runout, smooth, thick, split, tilt, remap, sizeP) => Object.freeze({ name, file, runout, smooth, thick, split, tilt, remap, sizeP });
   const SPECS = Object.freeze({
     flat: spec('유화 플랫', 'flat', 0.3, [0.8, 1], [0.2, 1], 0.6, 0.6, [0.035, 0.5], 0.5),
@@ -607,6 +614,6 @@ void main() { float v = floor(clamp(texelFetch(uHt, ivec2(gl_FragCoord.xy) + uO,
   }
   function end() { layer = null; queue = []; none(box); }
   function takeDirty() { const d = isFinite(box.x0) ? { x0: box.x0 - 1, y0: box.y0 - 1, x1: box.x1 + 1, y1: box.y1 + 1 } : { ...box }; none(box); return d; }
-  return { defaults, medium, drySeconds, wetness, SPECS, SIZE, FLOW, MIX, pose, smoothness, spacing, init, prepare, ready, begin, add, flush, restart, result, patch, end, takeDirty, load,
+  return { defaults, medium, drySeconds, wetness, clockAfter, SPECS, SIZE, FLOW, MIX, pose, smoothness, spacing, init, prepare, ready, begin, add, flush, restart, result, patch, end, takeDirty, load,
     get texture() { return T.out; }, get layer() { return layer; }, get ok() { return alive(); } };
 })();
