@@ -185,7 +185,7 @@ function selectionToLayer(cut) {
   liveBake(); const S = activeLayer();
   const before = cut ? S.ctx.getImageData(0, 0, doc.w, doc.h) : null;
   const beforeList = doc.layers.slice(), beforeActive = doc.active;
-  const L = newLayer(S.name + (cut ? ' 잘라냄' : ' 복사')); L.gid = S.gid || null;
+  const L = newLayer(S.name + (cut ? ' 잘라냄' : ' 복사')); L.unsure = true; L.gid = S.gid || null;
   L.ctx.drawImage(S.canvas, 0, 0);
   L.ctx.globalCompositeOperation = 'destination-in'; L.ctx.drawImage(selection.mask, 0, 0); L.ctx.globalCompositeOperation = 'source-over';
   if (cut) { S.ctx.save(); S.ctx.globalCompositeOperation = 'destination-out'; S.ctx.drawImage(selection.mask, 0, 0); S.ctx.restore(); }

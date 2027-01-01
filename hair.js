@@ -192,8 +192,8 @@ const HairLab=(()=>{
  // otherwise each one leaves a dotted line.
  const fill=p=>p.thick===p.usual&&p.count===p.lanes?1:p.thick*p.count/(p.usual*p.lanes);
  // The own oil head is one tip divided into lanes. Lanes thinner than about three pixels
- // cannot be drawn and would only leave gaps, so small brushes merge them.
- const lanes=(p,size)=>p.layout==='own'?Math.min(p.count,Math.max(3,Math.round(size*.7/3))):p.count;
+ // cannot be drawn and would only leave gaps, so small brushes merge them. A flat head splits coarser.
+ const lanes=(p,size)=>p.layout==='own'?Math.min(p.count,Math.max(3,Math.round(size*.7/(p.shape==='flat'?5:3)))):p.count;
  const stride=p=>!p.enabled||p.shape==='knife'?1:Math.min(1,Math.max(.35,p.layout==='own'?p.thick/p.usual:p.thick/30));
  // Direction the head faces. face is the canvas direction, which only mirrored copies change.
  const facing=(p,ux,uy,face,rot)=>held(p)?face+rot:Math.atan2(uy,ux)+rot;

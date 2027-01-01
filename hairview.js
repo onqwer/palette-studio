@@ -104,9 +104,10 @@ const HairView=(()=>{
  }
  // Single hairs stand out when the bristle strength is above the middle.
  function oilGrain(o,height,u,v){
-  if(!o.grain||height<=0)return height;
+  if(height<=0)return height;
+  if(!o.grain)return Math.min(height*o.gain,Math.max(height,1));
   const x=Math.min(o.n-1,(u+.003)*o.n|0);
-  return clamp(height+o.grain*(height-o.tip[((v*o.n|0)*o.n+x)*3]))
+  return clamp((height+o.grain*(height-o.tip[((v*o.n|0)*o.n+x)*3]))*o.gain)
  }
  // Same noise as the oil shader.
  const cell=(x,y)=>{let n=Math.imul(x,1597334677)^Math.imul(y,3812015801);n=Math.imul(n^(n>>>15),2246822519);return (n>>>8)/16777215};
@@ -178,7 +179,7 @@ const HairView=(()=>{
  function oilState(b,p,info,flow,weave){
   const s=Oil.SPECS[b.oil],m=Oil.medium(oilSet(b).medium),mix=([a,c])=>(1-flow)*a+flow*c;
   const grain=oilSet(b).fiber===false?0:m.tooth/50;
-  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:HairLab.lanes(p,STROKE),variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:Oil.smoothness(mix(s.smooth),m.bristles),grain:Math.max(0,m.bristles/50-1),
+  return {own:p.layout==='own'&&p.shape!=='knife'?{pull:HairLab.gather(p),fill:HairLab.fill(p),loose:Math.min(p.clump,p.rest)/100,count:HairLab.lanes(p,STROKE),variation:p.randomness/100}:null,weave:grain?weave:null,tooth:grain*grain*.25,n:info.n,tip:info.rgb,split:s.split,smooth:Oil.smoothness(mix(s.smooth),m.bristles),grain:Math.max(0,m.bristles/50-1),gain:!p.enabled?Oil.gainAt(s.gain,m.bristles):p.shape==='knife'?1:Oil.gainAt(s.gainHair,m.bristles),
    thick:mix(s.thick)*m.thickness/50,load:flow*Math.max(1,m.load/50),knife:p.shape==='knife',scrape:!!p.scrape,
    resist:clamp(m.viscosity/100),fluid:1.4-.008*m.viscosity,exchange:settings.oilMix??Oil.MIX}
  }

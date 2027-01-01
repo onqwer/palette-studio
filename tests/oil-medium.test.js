@@ -45,3 +45,25 @@ test('Bristle strength runs one way and keeps the middle untouched',()=>{
   }
   assert.ok(src.includes('uPaint.x > 1.0 && uHair.x >= 0.0'));
 });
+test('Every oil brush hides the paint it crosses, its own included, by its own amount',()=>{
+  const kinds=Object.keys(oil.SPECS);
+  const list=[...kinds.map(k=>oil.coverOf(k,1)),...['flat','round','filbert'].map(k=>oil.coverOf(k,1,true))];
+  // below .7 the older colour broke the later stroke up at the crossing
+  for (const [a,b] of list) assert.ok(a>=.7 && a<=b);
+  assert.ok(new Set(list.map(v=>v.join())).size>=6);
+  const src=require('node:fs').readFileSync(require('node:path').join(__dirname,'..','oil.js'),'utf8');
+  assert.ok(!/by!=uSelf/.test(src),'a brush must not skip its own older paint');
+  const all=[...kinds.map(k=>oil.brushNo(k,null)),...kinds.map(k=>oil.brushNo(k,{shape:'round'})),oil.brushNo('flat',{shape:'knife'}),oil.brushNo('flat',{shape:'knife',scrape:true})];
+  assert.equal(new Set(all).size,16); assert.ok(all.every(v=>v>0&&v<32));
+});
+
+test('Every oil brush keeps bristle steps of its own',()=>{
+  const all=Object.values(oil.SPECS);
+  for (const s of all) for (const g of [s.gain,s.gainHair]) {
+    assert.equal(g.length,7); assert.equal(oil.gainAt(g,0),1); assert.equal(oil.gainAt(g,50),g[2]); assert.equal(oil.gainAt(g,100),g[6]);
+    for (let b=0;b<=100;b++) assert.ok(oil.gainAt(g,b)>=.9&&oil.gainAt(g,b)<=2.2);
+  }
+  assert.equal(new Set(all.map(s=>s.gain.join())).size,all.length);
+  // 50 is the brush as it is, with its own roughness
+  for (const k of Object.keys(oil.SPECS)) assert.equal(oil.gainAt(oil.SPECS[k].gain,50),1);
+});

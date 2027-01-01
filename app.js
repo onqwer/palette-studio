@@ -241,14 +241,77 @@ function updateUndoButtons() {
   $('btnUndo').style.opacity = pending || history.undo.length ? 1 : .35;
   $('btnRedo').style.opacity = !pending && history.redo.length ? 1 : .35;
 }
-function pixelEntry(layer, r, before, afterImg, label) {
+// Which brush laid the paint of each pixel (layer.by, one byte). Brushes keep their own way of mixing on their
+// own paint; only over another brush's paint do the live brushes make sure the later stroke reads as the upper one.
+// 1..16 oil brushes, 32.. watercolour brushes, OTHER pixel brushes and fills, LEFT paint nobody can name any more
+// (moved, filtered). 0 has no record: OTHER on a layer painted in this session, LEFT on an opened or merged one (layer.unsure).
+const Makers = (() => {
+  const OTHER = 255, LEFT = 254, washes = [];
+  function of(b) {
+    const hair = HairLab.config(b), on = hair?.enabled ? hair : null;
+    if (b.oil) return Oil.brushNo(b.oil, on);
+    return wash(b.wc + '|' + (on ? on.shape + '|' + on.layout : ''));
+  }
+  function wash(k) { let i = washes.indexOf(k); if (i < 0) i = washes.push(k) - 1; return 32 + Math.min(i, 200); }
+  // Marks the pixels that differ between two images of rect r. A wash keeps spreading, so paint that was
+  // there already needs a clear change.
+  function mark(by, W, r, a, b, who) {
+    const wash = who >= 32 && who < LEFT, A = Math.abs;
+    for (let y = 0, i = 0; y < r.h; y++) for (let x = 0, k = (r.y + y) * W + r.x; x < r.w; x++, k++, i += 4) {
+      const p = a[i + 3], q = b[i + 3]; if (p === q && a[i] === b[i] && a[i + 1] === b[i + 1] && a[i + 2] === b[i + 2]) continue;
+      if (Math.max(A(p - q) * 255, A(a[i] * p - b[i] * q), A(a[i + 1] * p - b[i + 1] * q), A(a[i + 2] * p - b[i + 2] * q)) >= (wash && (p || by[k]) ? 2550 : 255)) by[k] = q ? who : 0;
+    }
+  }
+  // Saved form: the record deflated, with the names of the washes, whose numbers are only given out per session.
+  // A layer without a record saves that nothing of it is in doubt; one in doubt saves nothing, like older files.
+  const packs = new WeakMap(), run = (bytes, S, how) => new Response(new Blob([bytes]).stream().pipeThrough(new S(how))).arrayBuffer().then(b => new Uint8Array(b));
+  function pack(L) {
+    const w = L.canvas.width, h = L.canvas.height, by = fits(L), base = { v: 1, w, h, ...(L.unsure ? { unsure: true } : {}) };
+    if (!by) return L.unsure || L.by || L.fresh ? null : base;
+    if (typeof CompressionStream === 'undefined') return null;
+    if (!packs.has(by)) packs.set(by, run(by.slice(), CompressionStream, 'deflate').catch(err => { console.warn('붓 기록 압축 실패', err); packs.delete(by); return null; }));
+    const names = washes.slice(); return packs.get(by).then(data => data && { ...base, washes: names, data });
+  }
+  // null: nothing usable was saved, so the layer opens as one in doubt.
+  async function unpack(p, w, h) {
+    if (!p || p.v !== 1 || p.w !== w || p.h !== h) return null; if (!p.data) return { unsure: !!p.unsure };
+    if (typeof DecompressionStream === 'undefined' || !Array.isArray(p.washes)) return null;
+    try {
+      const by = await run(p.data, DecompressionStream, 'deflate'); if (by.length !== w * h) return null;
+      const to = Uint8Array.from({ length: 256 }, (_, i) => i < 32 || i >= LEFT ? i : typeof p.washes[i - 32] === 'string' ? wash(p.washes[i - 32]) : LEFT);
+      for (let i = 0; i < by.length; i++) by[i] = to[by[i]];
+      return { by, unsure: !!p.unsure };
+    } catch (err) { console.warn('붓 기록을 읽지 못했어요', err); return null; }
+  }
+  const cut = (by, W, r) => { const o = new Uint8Array(r.w * r.h); for (let y = 0; y < r.h; y++) { const s = (r.y + y) * W + r.x; o.set(by.subarray(s, s + r.w), y * r.w); } return o; };
+  const fits = (L, by = L.by) => by && by.length === L.canvas.width * L.canvas.height ? by : null;
+  return { OTHER, LEFT, of, pack, unpack,
+    get: L => fits(L), other: L => L.unsure ? LEFT : OTHER,
+    // The record as it will be once `img` (not yet recorded) lies on the layer.
+    ahead(L, r, before, after, who) { const W = L.canvas.width, by = fits(L)?.slice() || new Uint8Array(W * L.canvas.height); mark(by, W, r, before.data, after.data, who); return by; },
+    note(L, r, before, after, who) {
+      if (L.isMask || !fits(L) && who >= LEFT) return null;
+      const W = L.canvas.width; if (!fits(L)) L.by = new Uint8Array(W * L.canvas.height);
+      packs.delete(L.by); const was = cut(L.by, W, r); mark(L.by, W, r, before.data, after.data, who); const now = cut(L.by, W, r);
+      const put = v => { const by = fits(L); packs.delete(by); if (by) for (let y = 0; y < r.h; y++) by.set(v.subarray(y * r.w, (y + 1) * r.w), (r.y + y) * W + r.x); };
+      return { bytes: 2 * was.length, undo: () => put(was), redo: () => put(now) };
+    },
+    copy(S, L) { if (fits(S) && S.by.length === L.canvas.width * L.canvas.height) L.by = S.by.slice(); if (S.unsure || S.by && !L.by) L.unsure = true; },
+    move(by, W, H, g) {
+      if (!by || by.length !== W * H) return undefined; const o = new Uint8Array(g.w * g.h), [a, b, d, e, f, k] = g.m;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const v = by[y * W + x]; if (!v) continue; const X = Math.floor(a * (x + .5) + d * (y + .5) + f), Y = Math.floor(b * (x + .5) + e * (y + .5) + k); if (X >= 0 && Y >= 0 && X < g.w && Y < g.h) o[Y * g.w + X] = v; }
+      return o;
+    } };
+})();
+function pixelEntry(layer, r, before, afterImg, label, who = !label || label === '채우기' || label === '모양 채우기' ? Makers.OTHER : Makers.LEFT) {
 
   const k = label && label !== '라이브 브러시' && r.x === 0 && r.y === 0 && r.w === layer.canvas.width && r.h === layer.canvas.height && typeof LiveWC !== 'undefined' && LiveWC.waterOf ? LiveWC.waterOf(layer) : null;
   if (k) LiveWC.setWater(layer, null);
   const kind = typeof VecLayer !== 'undefined' ? VecLayer.note(layer) : null;
-  return { label, bytes: before.data.length * 2,
-    undo: () => { layer.ctx.putImageData(before, r.x, r.y); if (kind) kind.undo(); if (k) LiveWC.setWater(layer, k); },
-    redo: () => { layer.ctx.putImageData(afterImg, r.x, r.y); if (kind) kind.redo(); if (k) LiveWC.setWater(layer, null); } };
+  const maker = Makers.note(layer, r, before, afterImg, who);
+  return { label, bytes: before.data.length * 2 + (maker?.bytes || 0),
+    undo: () => { layer.ctx.putImageData(before, r.x, r.y); maker?.undo(); if (kind) kind.undo(); if (k) LiveWC.setWater(layer, k); },
+    redo: () => { layer.ctx.putImageData(afterImg, r.x, r.y); maker?.redo(); if (kind) kind.redo(); if (k) LiveWC.setWater(layer, null); } };
 }
 function snapshotLayerOp(label, fn) {
   layerStructOp(label, fn);
@@ -407,7 +470,8 @@ function dabParams(st, p, tiltInfo, R) {
   const pf = C.sz && C.sz.k < 2 ? inp(C.sz) : sPT ? clamp(((1 - alt / 90) + pc) * 0.5, 0, 1) : pc;
   const pO = C.op ? (C.op.k ? 1 - C.op.min : 0) : b.pOpac, iO = C.op ? inp(C.op) : pc, pW = C.fl ? (C.fl.k ? 1 - C.fl.min : 0) : b.pFlow || 0, iW = C.fl ? inp(C.fl) : pc, tW = C.fl ? 0 : b.tFlow;
   let size = st.size * Math.max(b.minSize || 0, 1 - pS * (1 - pf));
-  const flow = b.atelier && st.flow != null ? st.flow : b.flow;
+  // Smudging puts its strength in st.flow (beginStroke), for plain brushes too.
+  const flow = (b.atelier || st.mode === 'smudge') && st.flow != null ? st.flow : b.flow;
   let alpha = flow * (1 - pO * (1 - iO)) * (1 - pW * (1 - iW));
   if (tW) alpha *= 1 - tW * (1 - alt / 90);
   if (st.tailK != null) size *= st.tailK;
@@ -873,11 +937,13 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
     const continuing = typeof LiveWC !== 'undefined' && LiveWC.layer === L;
     if (typeof LiveWC !== 'undefined' && LiveWC.ok && !LiveWC.ready(b.wc)) { LiveWC.prepare(b.wc).catch(err => toast(err.message)); return toast('수채 붓을 준비하는 중이에요. 잠시 뒤 다시 그어 주세요.'); }
     if (!beginWatercolor(L, b.wc, sel, { ...b.wcs, hair:HairLab.config(b), spectral:settings.spectral!==false, medium: settings.wcMedium, angle: b.angle || 0, material: BrushShelf.live(b) })) { toast('수채화를 시작할 수 없어요. WebGL 2 지원과 그래픽 메모리를 확인하세요.'); return; }
+    const who = Makers.of(b), lastWho = wetWho; wetWho = who; let by = Makers.get(L);
     if (continuing) {
       try {
         const prior = LiveWC.peek((l,r) => l.ctx.getImageData(r.x,r.y,r.w,r.h), L.alphaLock);
         if (prior) {
-          prior.water = LiveWC.keepWater?.() ?? null;
+          prior.water = LiveWC.keepWater?.() ?? null; prior.who = lastWho;
+          sincePrevious(prior); by = Makers.ahead(L, prior.rect, prior.before, prior.after, lastWho);
           const backup = LiveWC.checkpoint(prior.rect);
           if (backup) wetStart = {prior, backup};
           else recordWetStroke(prior);
@@ -888,6 +954,7 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
         return;
       }
     } else wetPrevious = null;
+    LiveWC.makers?.(by, who, Makers.other(L));
   }
   const fd = b.atelier || oil || (b.wc && mode === 'live');
   const p0 = fd ? (ptype === 'pen' ? atelierPenP(p) : 0.5) : p;
@@ -926,7 +993,8 @@ function beginStroke(pid, ptype, pt, p, tiltInfo, time) {
     const n = symCount(stroke.sym);
     stroke.oilMedium = Oil.medium(oilSet(b).medium);
     stroke.hairStep = HairLab.stride(HairLab.config(b));
-    stroke.oilr = Oil.begin(L, doc.w, doc.h, { brush: b.id, kind: b.oil, size:stroke.size, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
+    stroke.who = Makers.of(b);
+    stroke.oilr = Oil.begin(L, doc.w, doc.h, { brush: b.id, who: stroke.who, by: Makers.get(L), other: Makers.other(L), kind: b.oil, size:stroke.size, hair:HairLab.config(b), spectral:settings.spectral!==false, medium:stroke.oilMedium, material: BrushShelf.live(b), flow: stroke.opacity, mix: settings.oilMix ?? Oil.MIX, reload: b.oilReload !== false, fiber: oilSet(b).fiber, col: hexRGB(settings.color), inkA, swt: typeof Swatch !== 'undefined' ? Swatch.paint(512) : null, dry: typeof TouchKey !== 'undefined' && TouchKey.dry, lock: L.alphaLock, sel, count: n });
     if (!stroke.oilr) { stroke = null; return toast('유화를 시작할 수 없어요. 그래픽 메모리를 확인하세요.'); }
   }
   else if (rib) {
@@ -1351,7 +1419,7 @@ function endStroke() {
     if (!res) { toast('그래픽 메모리가 초기화돼 그리던 획을 취소했어요'); requestRender(); return; }
     if (res.image === before) { requestRender(); return; }
     L.ctx.putImageData(res.image, r.x, r.y); Oil.patch(L, w, h, r, res.oil.after); pushRecent(settings.color);
-    const e = pixelEntry(L, r, before, res.image, ''), { undo, redo } = e; e.bytes += r.w * r.h * 12 + (res.oil.before?.gloss?.length || 0) + (res.oil.after.gloss?.length || 0);
+    const e = pixelEntry(L, r, before, res.image, '', st.who), { undo, redo } = e; e.bytes += r.w * r.h * 12 + (res.oil.before?.gloss?.length || 0) + (res.oil.after.gloss?.length || 0);
     const priorClock = L.oilClock, clock = Oil.clockAfter(priorClock, st.oilMedium.drying, L.oilDry);
     L.oilClock = clock;
     e.undo = () => { undo(); L.oilClock=priorClock; Oil.patch(L, w, h, r, res.oil.before); }; e.redo = () => { redo(); L.oilClock=clock; Oil.patch(L, w, h, r, res.oil.after); };
@@ -1484,7 +1552,7 @@ function dropStroke() {
       try { restored = backup.restore(); }
       catch (err) { console.error(err); }
       finally { backup.release(); }
-      if (restored) { updateUndoButtons(); requestRender(); return; }
+      if (restored) { wetWho = prior.who; updateUndoButtons(); requestRender(); return; }
       recordWetStroke(prior);
     }
 
@@ -1751,20 +1819,22 @@ const objIds = new WeakMap(); let objSeq = 1;
 const oid = o => { if (!o) return 0; let v = objIds.get(o); if (!v) { v = objSeq++; objIds.set(o, v); } return v; };
 function hexRGB(h) { const m = /^#?([0-9a-f]{6})$/i.exec(h || ''); const n = m ? parseInt(m[1], 16) : 0xffffff; return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; }
 
-let wetPrevious = null;
-function recordWetStroke({layer, rect, before, after, water = null}) {
+let wetPrevious = null, wetWho = 0; // wetWho: the brush of the wash being painted
+// `before` comes from the canvas, which does not hold the earlier strokes of a wash that is still wet.
+function sincePrevious({layer, rect, before}) {
+  const prev = wetPrevious; if (!prev || prev.layer !== layer) return;
+  const dx = prev.rect.x - rect.x, dy = prev.rect.y - rect.y;
+  for (let y = 0; y < prev.rect.h; y++) {
+    const offset = y * prev.rect.w * 4;
+    before.data.set(prev.after.data.subarray(offset, offset + prev.rect.w * 4),
+      ((dy + y) * rect.w + dx) * 4);
+  }
+}
+function recordWetStroke({layer, rect, before, after, water = null, who = wetWho}) {
   const prev = wetPrevious, own = prev && prev.layer === layer, W = typeof LiveWC !== 'undefined' && LiveWC.setWater ? LiveWC : null;
   const w0 = own ? prev.water : W ? W.waterOf(layer) : null;
-  if (prev && prev.layer === layer) {
-
-    const dx = prev.rect.x - rect.x, dy = prev.rect.y - rect.y;
-    for (let y = 0; y < prev.rect.h; y++) {
-      const offset = y * prev.rect.w * 4;
-      before.data.set(prev.after.data.subarray(offset, offset + prev.rect.w * 4),
-        ((dy + y) * rect.w + dx) * 4);
-    }
-  }
-  const e = pixelEntry(layer, rect, before, after, '라이브 브러시');
+  sincePrevious({layer, rect, before});
+  const e = pixelEntry(layer, rect, before, after, '라이브 브러시', who);
   history.push(W ? { ...e, undo: () => { e.undo(); W.setWater(layer, w0); }, redo: () => { e.redo(); W.setWater(layer, water); } } : e);
   wetPrevious = {layer, rect, after, water};
 }
@@ -2866,7 +2936,7 @@ $('btnLayers').onclick = () => togglePanel('panelLayers');
 $('btnColor').onclick = () => togglePanel('panelColor');
 $('btnActions').onclick = () => { togglePanel('panelActions'); if (doc && !$('panelActions').classList.contains('hidden')) $('exportFile').value = doc.name || ''; };
 
-const APP_VERSION = '0.1.36';
+const APP_VERSION = '0.1.37';
 $('appVer').textContent = `v${APP_VERSION} · ${useGL ? 'GPU' : ENGINE === 'gl' ? '2D (GPU 초기화 실패)' : '2D'} 엔진`;
 BrushPack.ready.then(pack => { if (pack) $('appVer').textContent += ' · Classic'; });
 $('btnUndo').onclick = () => history.doUndo();
@@ -3539,7 +3609,7 @@ const Groups = {
     const vec = VecLayer.join(Ls); if (!vec) drawLayers(m.getContext('2d'), l => l.canvas, 0, 0, true, Ls);
     layerStructOp('그룹 병합', () => {
       const R = newLayer(/^그룹 \d+$/.test(G.name) ? undefined : G.name); if (vec) VecLayer.render(R, R.vec = vec); else R.ctx.drawImage(m, 0, 0);
-      Object.assign(R, { fresh: false, opacity: G.opacity ?? 1, blend: !G.blend || G.blend === 'passthrough' ? 'source-over' : G.blend, visible: G.visible !== false, gid: null });
+      Object.assign(R, { unsure: true, fresh: false, opacity: G.opacity ?? 1, blend: !G.blend || G.blend === 'passthrough' ? 'source-over' : G.blend, visible: G.visible !== false, gid: null });
       doc.layers.splice(a, b - a, R); doc.active = a; doc.maskEdit = false; Groups.prune();
     }); refreshAll();
   },
@@ -3586,7 +3656,7 @@ const Multi = {
     const V = S.filter(l => l.visible && groupOf(l)?.visible !== false), m = mk(doc.w, doc.h); if (!V.some(l => !l.adjustment) && S.every(l => l.adjustment)) return toast('병합할 그림이 없어요');
     const clip = !!S[0].clip, vec = VecLayer.join(S.map(l => V.includes(l) ? l : Object.assign(Object.create(l), { visible: false })), clip), top = S.at(-1).name; if (S.some(l => !!l.clip !== clip)) return toast('클리핑 레이어와 아닌 레이어는 함께 병합할 수 없어요');
     if (V.length && !vec) drawLayers(m.getContext('2d'), l => l.canvas, 0, 0, true, V.map(l => Object.assign(Object.create(l), { gid: null, clip: false })));
-    this.replace('선택 항목 병합', (_, keep) => { const R = newLayer(/^레이어 \d+$/.test(top) ? undefined : top); if (vec) VecLayer.render(R, R.vec = vec); else R.ctx.drawImage(m, 0, 0); Object.assign(R, { gid: keep, clip, fresh: false }); return [R]; }); this.end();
+    this.replace('선택 항목 병합', (_, keep) => { const R = newLayer(/^레이어 \d+$/.test(top) ? undefined : top); if (vec) VecLayer.render(R, R.vec = vec); else R.ctx.drawImage(m, 0, 0); Object.assign(R, { unsure: true, gid: keep, clip, fresh: false }); return [R]; }); this.end();
   },
   flag(key, label) {
     const S = this.list(), v = key === 'locked' ? !S.every(l => l.locked) : !S.some(l => l.visible), was = S.map(l => l[key]), put = f => S.forEach((l, i) => { l[key] = f(i); });
@@ -3675,11 +3745,11 @@ function docTransform(kind, label, o) {
     const n = redraw(s), x = n.getContext('2d'); n._show = maskShows(s); n._dens = s._dens; if (!move || !n._show) return n;
     const p = mk(g.w, g.h), y = p.getContext('2d'); y.fillStyle = '#fff'; y.fillRect(0, 0, g.w, g.h); y.setTransform(...g.m); y.clearRect(0, 0, doc.w, doc.h); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(p, 0, 0); return n;
   };
-  const keys = ['canvas', 'ctx', 'mask', 'oil', 'text', 'textBox', 'vec'];
+  const keys = ['canvas', 'ctx', 'mask', 'oil', 'by', 'text', 'textBox', 'vec'];
   const layerState = L => Object.fromEntries(keys.map(k => [k, L[k]])), docState = () => ({ w: doc.w, h: doc.h, symC: doc.symC, symA: doc.symA, persp: doc.persp });
   const list = doc.layers.slice(), was = list.map(layerState), dWas = docState(), selWas = selection, edWas = !!doc.maskEdit;
   const now = was.map(s => {
-    const canvas = redraw(s.canvas), n = { canvas, ctx: canvas.getContext('2d'), mask: s.mask ? redrawMask(s.mask) : s.mask, oil: s.oil ? moveOil(s.oil, g) : s.oil };
+    const canvas = redraw(s.canvas), n = { canvas, ctx: canvas.getContext('2d'), mask: s.mask ? redrawMask(s.mask) : s.mask, oil: s.oil ? moveOil(s.oil, g) : s.oil, by: Makers.move(s.by, s.canvas.width, s.canvas.height, g) };
     if (s.vec) n.vec = VecBrush.moved(s.vec, VecBrush.from6(g.m));
     if (s.text && move) { n.text = { ...cpData(s.text), x: s.text.x + e, y: s.text.y + f }; n.textBox = undefined; }
     else if (s.text) { n.text = affineText(cpData(s.text), {a,b,c,d,e,f}); n.textBox = undefined; }
@@ -3753,7 +3823,7 @@ const Clip = {
       layerStructOp('그룹 붙여넣기', () => { const n = 'g' + Date.now().toString(36) + 'p'; (doc.groups ||= {})[n] = cpData(D.g); const C = D.layers.map(l => { const c = copyLayer(l, l.name); if (c.oil && (l.canvas.width !== doc.w || l.canvas.height !== doc.h)) delete c.oil; c.gid = n; return c; }); doc.layers.splice(at, 0, ...C); doc.active = at + C.length - 1; Groups.sel = n; }); refreshAll(); return;
     }
     let N;
-    if (D.kind === 'pixels') { N = newLayer(D.name + ' 복사'); N.ctx.drawImage(D.canvas, 0, 0); if (D.vec) N.vec = D.vec; N.fresh = false; }
+    if (D.kind === 'pixels') { N = newLayer(D.name + ' 복사'); N.ctx.drawImage(D.canvas, 0, 0); N.unsure = true; if (D.vec) N.vec = D.vec; N.fresh = false; }
     else { N = copyLayer(D.layer, D.layer.name); if (N.oil && (D.layer.canvas.width !== doc.w || D.layer.canvas.height !== doc.h)) delete N.oil; }
     N.gid = p.gid;
     snapshotLayerOp('붙여넣기', () => { doc.layers.splice(p.at, 0, N); doc.active = p.at; Groups.sel = null; doc.maskEdit = false; }); refreshAll();
@@ -3785,6 +3855,7 @@ function copyLayer(S, name = S.name + ' 사본') {
     if (S.oilClock) L.oilClock = {...S.oilClock};
     if (S.oilDry) L.oilDry = true;
     if (S.oil) L.oil = { ...S.oil, c: S.oil.c.slice(), z: S.oil.z.slice(), gloss:S.oil.gloss?.slice() };
+    Makers.copy(S, L);
     if (S.overlay) L.overlay = cpData(S.overlay);
     if (S.adjustment) L.adjustment = cpData(S.adjustment);
     if (S.text) L.text = cpData(S.text);
@@ -3859,11 +3930,11 @@ $('lyMerge').onclick = () => {
   } else drawLayers(mx, src, 0, 0, true, [low, up]);
   const before = low.ctx.getImageData(0, 0, doc.w, doc.h);
   const vec = !!up.clip === !!low.clip ? VecLayer.join([low, up], !!low.clip) || undefined : undefined;
-  const metaKeys = ['visible', 'opacity', 'blend', 'clip', 'mask', 'maskOn', 'locked', 'vec', 'fresh'];
+  const metaKeys = ['by', 'unsure', 'visible', 'opacity', 'blend', 'clip', 'mask', 'maskOn', 'locked', 'vec', 'fresh'];
   const metaOf = () => Object.fromEntries(metaKeys.map(k => [k, low[k]]));
   const mBefore = metaOf(), beforeList = doc.layers.slice(), gBefore = JSON.stringify(doc.groups || {}), editBefore = !!doc.maskEdit;
   low.ctx.save(); low.ctx.setTransform(1, 0, 0, 1, 0, 0); low.ctx.globalAlpha = 1; low.ctx.globalCompositeOperation = 'copy'; low.ctx.drawImage(m, 0, 0); low.ctx.restore(); if (vec) VecLayer.render(low, vec);
-  Object.assign(low, { visible: true, opacity: 1, blend: plan.blend, clip: plan.clip, mask: null, maskOn: true, locked: false, vec, fresh: false });
+  Object.assign(low, { visible: true, opacity: 1, blend: plan.blend, clip: plan.clip, mask: null, maskOn: true, locked: false, vec, fresh: false, by: undefined, unsure: true });
   const afterImg = low.ctx.getImageData(0, 0, doc.w, doc.h), mAfter = metaOf();
   doc.layers.splice(i, 1); doc.active = i - 1; doc.maskEdit = false; Groups.prune();
   const afterList = doc.layers.slice(), gAfter = JSON.stringify(doc.groups || {});
@@ -4572,12 +4643,12 @@ const cpData = v => v == null ? null : JSON.parse(JSON.stringify(v));
 function docRecordOf(d, id) {
   liveBake();
   const meta = { id: id || d.id, name: d.name, w: d.w, h: d.h, bg: d.bg, bgVisible: d.bgVisible, paper: cpData(d.paper), symC: cpData(d.symC), ...(d.symA != null ? { symA: d.symA } : {}), ...(d.ppi ? { ppi: d.ppi } : {}), ...(d.aids ? { aids: cpData(d.aids) } : {}), ...(d.persp ? { persp: cpData(d.persp) } : {}), groups: cpData(d.groups), ...(d.pinned ? { pinned: true } : {}), ...(d.dir ? { dir: d.dir } : {}), ...(d.recent ? { recent: cpData(d.recent) } : {}), active: d.active };
-  const jobs = d.layers.map(L => ({ meta: layerMeta(L), png: toBlob(savedCanvas(L)), mask: L.mask ? toBlob(L.mask) : null, maskOn: L.maskOn !== false }));
+  const jobs = d.layers.map(L => ({ meta: layerMeta(L), png: toBlob(savedCanvas(L)), mask: L.mask ? toBlob(L.mask) : null, maskOn: L.maskOn !== false, by: Makers.pack(L) }));
   const thumbP = toBlob(composite(Math.min(1, 480 / Math.max(d.w, d.h)), savedCanvas));
   const need = (b, what) => { if (!b) throw new Error(what + ' 이미지를 만들지 못했어요'); return b; };
   return (async () => {
     const layers = [];
-    for (const [i, j] of jobs.entries()) layers.push({ ...j.meta, png: need(await j.png, `레이어 ${i + 1}`), mask: j.mask ? need(await j.mask, `레이어 ${i + 1} 마스크`) : null, maskOn: j.maskOn });
+    for (const [i, j] of jobs.entries()) { const by = await j.by; layers.push({ ...j.meta, png: need(await j.png, `레이어 ${i + 1}`), mask: j.mask ? need(await j.mask, `레이어 ${i + 1} 마스크`) : null, maskOn: j.maskOn, ...(by ? { by } : {}) }); }
     return { ...meta, layers, thumb: need(await thumbP, '미리보기'), updated: Date.now() };
   })();
 }
@@ -4700,7 +4771,7 @@ async function stageRecord(rec) {
     if (!l || !l.png) throw new Error(`레이어 ${i + 1} 이미지가 없어요`);
     const canvas = await blobCanvas(l.png, rec.w, rec.h);
     const mask = l.mask ? await blobCanvas(l.mask, rec.w, rec.h) : null;
-    out.push({ l, canvas, mask });
+    out.push({ l, canvas, mask, by: l.by ? await Makers.unpack(l.by, rec.w, rec.h) : null });
   }
   return out;
 }
@@ -4710,12 +4781,13 @@ function swapRecord(rec, asNew, staged) {
     w: rec.w, h: rec.h, bg: rec.bg, bgVisible: rec.bgVisible, paper: (typeof OldName === 'undefined' ? rec.paper : OldName.fix(rec.paper)) || null, symC: rec.symC || null, symA: rec.symA ?? null, recent: Array.isArray(rec.recent) ? cpData(rec.recent) : undefined, aids: rec.aids || null, ppi: rec.ppi || null, persp: rec.persp || null, groups: rec.groups || null, pinned: !!rec.pinned, dir: (asNew ? galDir() : rec.dir) || null, layers: [], active: 0, base: asNew ? 0 : rec.updated || 0 };
   if (typeof Liquify !== 'undefined' && Liquify.on) Liquify.end(false);
   layerSeq = 1; allocBuffers();
-  for (const { l, canvas, mask } of staged) {
+  for (const { l, canvas, mask, by } of staged) {
     const L = { id: layerSeq++, name: l.name || `레이어 ${layerSeq - 1}`, canvas, ctx: canvas.getContext('2d'),
       visible: l.visible !== false, opacity: l.opacity ?? 1, blend: l.blend || 'source-over', alphaLock: !!l.alphaLock, locked: !!l.locked, clip: !!l.clip, ref: !!l.ref, gid: l.gid || null };
     if (l.overlay) L.overlay = cpData(l.overlay);
     if (l.text) L.text = cpData(l.text);
     if (l.vec) L.vec = VecBrush.unpack(l.vec); else if (l.fresh) L.fresh = true;
+    if (by?.by) L.by = by.by; if (by ? by.unsure : !l.fresh) L.unsure = true;
     if (l.adjustment) L.adjustment = cpData(l.adjustment);
     if (mask) { L.mask = mask; L.maskOn = l.maskOn !== false; L.maskLinked = l.maskLinked !== false; if (typeof l.maskShow === 'boolean') mask._show = l.maskShow; if (l.maskDens >= 0) mask._dens = +l.maskDens; }
     doc.layers.push(L);
@@ -5028,6 +5100,16 @@ function canvasFits(w, h) {
   try { for (let i = 0; i < 6; i++) { const c = mk(w, h), x = c.getContext('2d'); all.push(c); x.fillRect(w - 1, h - 1, 1, 1); if (x.getImageData(w - 1, h - 1, 1, 1).data[3] < 128) return false; } return true; }
   catch { return false; } finally { for (const c of all) c.width = c.height = 1; }
 }
+// For a new drawing that replaces the open one. setupDoc rebuilds the open drawing's five work buffers anyway, so they
+// are emptied before the test, not held beside its six canvases. If the size does not fit they come back blank, as
+// allocBuffers makes them. Only for a settled drawing: with a stroke or a float open the buffers are in use.
+function newDocFits(w, h) {
+  const held = doc ? [strokeBuf, work, backup, tmpBuf, grpBuf].filter(Boolean) : [];
+  for (const c of held) c.width = c.height = 1;
+  const ok = canvasFits(w, h);
+  if (!ok) for (const c of held) { c.width = doc.w; c.height = doc.h; }
+  return ok;
+}
 $('galNew').onclick = async () => {
   const v = $('newSize').value;
   let w, h;
@@ -5036,10 +5118,10 @@ $('galNew').onclick = async () => {
   else if (v === 'custom') { const r = customDocSize(); if (r.error) return toast(r.error); ({ w, h, ppi } = r); }
   else { const [size, p] = v.split('@'); [w, h] = size.split('x').map(Number); ppi = p ? +p : null; }
   const big = sizeProblem(w, h); if (big) return toast(big);
-  if (!canvasFits(w, h)) return toast(`이 기기에서는 ${w} × ${h} 크기를 만들 수 없어요`);
   if (opening) return toast('다른 작품을 여는 중이에요');
   const s = await settleSave();
   if (!s.ok && !(s.reason === 'error' && confirm('지금 그림을 저장하지 못했어요. 새 캔버스를 만들면 저장되지 않은 그림이 사라져요. 계속할까요?'))) { if (s.reason !== 'error') toast(leaveMsg(s, '새 캔버스를 만들지')); return; }
+  if (!newDocFits(w, h)) return toast(`이 기기에서는 ${w} × ${h} 크기를 만들 수 없어요`);
   clearTimeout(retryT); dirty = false;
   setupDoc(w, h); if (ppi) doc.ppi = ppi; if (galDir()) doc.dir = galDir(); $('gallery').classList.add('hidden'); scheduleAutosave();
 };

@@ -226,7 +226,7 @@ vec3 pigment(vec3 c, vec3 p, float m) { vec4 a, b, u, v; cube(c, a, b); cube(p, 
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 q = texelFetch(uOld, p, 0), c = texelFetch(uC, p, 0); if (texelFetch(uDist, p, 0).x > 0.0) { o = q; return; }
   float w = keep(texelFetch(uTS, p, 0).xy), a = w * q.a + (1.0 - w) * c.a, f = (1.0 - w) * c.a / max(a, 1e-4); o = vec4(a > 0.0 ? pigment(q.rgb, c.rgb, f) : c.rgb, a); }`;
 
-  const FS_COLOR = HEAD + (typeof SpectralGL==='string'?SpectralGL:'vec3 spectral_mix(vec3 a,vec3 b,float t){return mix(a,b,t);}') + SWAT + `uniform int uSpectral; uniform sampler2D uC, uD1, uD4, uSweep, uTS, uDist, uSwt, uUV, uR, uPaper, uRnd; uniform vec2 uRelief; uniform vec3 uWash; uniform int uSw; uniform vec4 uInk; uniform float uNow; uniform int uType; out vec4 o; ` + AGE + MIX + `
+  const FS_COLOR = HEAD + (typeof SpectralGL==='string'?SpectralGL:'vec3 spectral_mix(vec3 a,vec3 b,float t){return mix(a,b,t);}') + SWAT + `uniform int uSpectral; uniform sampler2D uC, uD1, uD4, uSweep, uTS, uDist, uSwt, uUV, uR, uPaper, uRnd, uBy; uniform int uSelf; uniform vec3 uCoat; uniform vec2 uRelief; uniform vec3 uWash; uniform int uSw; uniform vec4 uInk; uniform float uNow; uniform int uType; out vec4 o; ` + AGE + MIX + `
 void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 0.0) discard; vec4 c = texelFetch(uC, p, 0), d = texelFetch(uD1, p, 0); o = c;
   // Estimate the wet front before the deposit accumulator suppresses a lighter second stroke.
   float bloom = 0.0, depth = -texelFetch(uDist,p,0).x;
@@ -261,9 +261,14 @@ void main() { ivec2 p = ivec2(gl_FragCoord.xy); if (texelFetch(uDist, p, 0).x > 
   }
   float a = a0 + add;
   float fraction=clamp(add/(a+1e-6),0.,1.);
-  // Weigh the new colour as a coat lying on the old paint, so the later stroke reads as the upper one.
-  float coat=clamp(add/(1.-.5*a0),0.,1.);
-  fraction=mix(fraction,max(fraction,coat/(coat+a0*(1.-coat)+1e-6)),.6); // .6 tuned by eye: mixing stays visible
+  // Over older paint, weigh the new colour as a coat lying on it, so the later stroke reads as the
+  // upper one. uBy = who laid what was here before this stroke
+  // (0 nothing, 254 nobody knows), uSelf = this brush. uCoat = strength over its own wash, other washes and the rest.
+  int by=uSelf>0?int(texelFetch(uBy,p,0).r*255.+.5):0;
+  if(by!=0){
+    float coat=clamp(add/(1.-.5*a0),0.,1.);
+    fraction=mix(fraction,max(fraction,coat/(coat+a0*(1.-coat)+1e-6)),by==uSelf?uCoat.x:by>=32 && by<255?uCoat.y:uCoat.z);
+  }
   vec3 color=pigment(b,I.rgb,fraction);
   if(uSpectral>0 && fraction>0.001 && fraction<0.999 && dot(b-I.rgb,b-I.rgb)>.0004)
     color=spectral_mix(clamp(b,0.,1.),clamp(I.rgb,0.,1.),fraction);
@@ -453,6 +458,7 @@ void main() {
   ivec2 p = ivec2(gl_FragCoord.xy), q = p + uAt; o = texelFetch(uW, p, 0);
   if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, textureSize(uM, 0))) && texelFetch(uM, q, 0).r > 0.5) o = vec4(0.0);
 }`;
+  const FS_WHO = HEAD + `uniform sampler2D uB, uC; uniform float uOther; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy); float b = texelFetch(uB, p, 0).r; o = vec4(b > 0.0 ? b : texelFetch(uC, p, 0).a > 0.0 ? uOther : 0.0); }`;
   const FS_SOAK = HEAD + `uniform sampler2D uW; uniform ivec2 uAt; layout(location=0) out vec4 oV; layout(location=1) out vec4 oR; void main() { vec4 w = texelFetch(uW, ivec2(gl_FragCoord.xy) - uAt, 0); oV = vec4(0.0, 0.0, 100.0, 0.0); oR = vec4(w.z); }`;
   const FS_OUT = HEAD + `uniform sampler2D uC, uOrg, uSel; uniform int uLock, uUse; uniform float uCoat; out vec4 o; void main() { ivec2 p = ivec2(gl_FragCoord.xy); vec4 c = clamp(texelFetch(uC, p, 0), 0.0, 1.0), b = texelFetch(uOrg, p, 0); if (uLock > 0) c.a = b.a; c.rgb *= c.a; b.rgb *= b.a; o = mix(b, c, uCoat * (uUse > 0 ? texelFetch(uSel, p, 0).a : 1.0)); }`;
 
@@ -476,7 +482,7 @@ void main() {
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('실수 버퍼를 지원하지 않아요');
       gl.getExtension('OES_texture_float_linear');
       pr = { stamp: prog(VS_STAMP, FS_STAMP), dist: prog(VS_SEG, FS_DIST), dab: prog(VS_SEG, FS_DAB), fresh: prog(VS_FRESH, FS_FRESH), mark: prog(VS_SEG, FS_MARK), sync: prog(VS_SEG, FS_SYNC), uv: prog(VS_SEG, FS_UV) };
-      for (const [k, s] of Object.entries({ sweep: FS_SWEEP, depo: FS_DEPO, under: FS_UNDER, color: FS_COLOR, water: FS_WATER, time: FS_TIME, stream: FS_STREAM, collide: FS_COLLIDE, out: FS_OUT, keep: FS_KEEP, combine: FS_COMBINE, cover: FS_COVER, soak: FS_SOAK })) pr[k] = prog(FULL, s);
+      for (const [k, s] of Object.entries({ sweep: FS_SWEEP, depo: FS_DEPO, under: FS_UNDER, color: FS_COLOR, water: FS_WATER, time: FS_TIME, stream: FS_STREAM, collide: FS_COLLIDE, out: FS_OUT, keep: FS_KEEP, combine: FS_COMBINE, cover: FS_COVER, soak: FS_SOAK, who: FS_WHO })) pr[k] = prog(FULL, s);
       vaoFull = gl.createVertexArray(); quad = gl.createVertexArray(); gl.bindVertexArray(quad);
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
@@ -689,6 +695,22 @@ void main() {
     return true;
   }
 
+  // Strengths tuned by eye: mixing stays visible.
+  const COAT = [0.35, 0.35, 0.6], self = { who: 0, on: false };
+  // Which brush laid the paint below (see Makers in app.js), for the stroke that starts now.
+  function makers(by, who, other) {
+    self.who = who; self.on = false; if (!T) return;
+    if (!by || by.length !== W * H) by = null;
+    for (const k of ['BY', 'BI']) if (!T[k]) { T[k] = image(gl.R8, W, H); T.all.push(T[k]); T.f[k] = fbo([T[k]]); T.fbos.push(T.f[k]); }
+    const al = gl.getParameter(gl.UNPACK_ALIGNMENT), pm = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL);
+    gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, T.BI); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    if (by) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W, H, gl.RED, gl.UNSIGNED_BYTE, by); else wipe(T.f.BI);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, al); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pm); gl.activeTexture(gl.TEXTURE0);
+    // Paint without a record counts as `other`, bare paper as nothing.
+    gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.viewport(0, 0, W, H);
+    pass(pr.who, T.f.BY, { uB: T.BI, uC: cur('C') }, u => gl.uniform1f(u.uOther, other / 255)); done(); self.on = true;
+  }
+
   let piece = 0, held = null, pend = null, copies = [], ids = 0;
 
   const moved = ({ c, s, flip, cx, cy }, q) => {
@@ -843,7 +865,7 @@ void main() {
     step('D1', 'depo', { uOld: T.D1, uSweep: T[SW], uDist: T.DI, uTS: T.TS }, u => { gl.uniform1f(u.uFlow, flow); gl.uniform1f(u.uInkA, ink[3] ?? 1); gl.uniform2f(u.uPA, ...spec.pAlpha); gl.uniform1i(u.uType, spec.type); });
     step('D4', 'under', { uOld: T.D4, uC: cur('C'), uTS: T.TS, uDist: T.DI, uMix: mixTex });
     align(); if (stale) { flipAll(); stale = false; } ahead++; const w = 1 - T.i.V; sync(w); gl.enable(gl.SCISSOR_TEST);
-    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI }, u => { time(u); gl.uniform1i(u.uSpectral,medium.spectral?1:0); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); }, rects);
+    pass(pr.color, T.f.C[w], { uC: cur('C'), uR: cur('R'), uPaper: studioPaper || paperTex, uRnd: rndTex, uD1: T.D1, uD4: T.D4, uSweep: T[SW], uTS: T.TS, uDist: T.DI, uMix: mixTex, uSwt: swt ? swTex : mixTex, uUV: swt && spec.type !== 1 ? T.UV : T.DI, uBy: self.on && T.BY ? T.BY : T.DI }, u => { time(u); gl.uniform1i(u.uSelf, self.on && T.BY ? self.who : 0); gl.uniform3f(u.uCoat, ...COAT); gl.uniform1i(u.uSpectral,medium.spectral?1:0); gl.uniform2f(u.uRelief,...medium.relief); gl.uniform3f(u.uWash,medium.sediment,medium.backrun,water); gl.uniform1i(u.uSw, swt ? (spec.type === 1 ? 1 : 2) : 0); gl.uniform4f(u.uInk, ink[0], ink[1], ink[2], ink[3] ?? 1); gl.uniform1i(u.uType, spec.type); }, rects);
     pass(pr.water, T.f.wat[w], { uV: cur('V'), uR: cur('R'), uD1: T.D1, uDist: T.DI, uRnd: rndTex, uTS:T.TS, uSweep:T[SW] }, u => { time(u); gl.uniform1i(u.uType,spec.type); gl.uniform1f(u.uBloom,medium.backrun); gl.uniform1f(u.uWater, water); }, heads.map(h => h.q), (u, i) => { gl.uniform2f(u.uVel, ...heads[i].vel); gl.uniform2f(u.uOff2, Math.random(), Math.random()); }); flipAll(); left[1 - w] = left[1 - w].concat(fresh);
     step('TS', 'time', { uTS: T.TS, uD1: T.D1, uDist: T.DI });
     gl.disable(gl.SCISSOR_TEST); batch(pr.mark, T.f.F, fresh, gl.MAX, u => { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.D1); gl.uniform1i(u.uD1, 0); }, T.fw, T.fh);
@@ -959,7 +981,7 @@ void main() {
   }
   return {
     init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, coverWater, setWater, waterOf,
-    begin,
+    begin, makers,
     tuned, get translucent() { return (medium.transparency > 0 || medium.soft > 0); }, get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
   };
 })();

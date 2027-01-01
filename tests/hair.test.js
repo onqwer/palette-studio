@@ -72,4 +72,5 @@ test('Small oil heads merge lanes too thin to draw',()=>{
  assert.equal(lab.lanes(p,400),64);
  assert.equal(lab.lanes({...p,count:9},150),9);
  assert.equal(lab.lanes({...p,layout:'round'},70),64);
+ assert.equal(lab.lanes({...p,shape:'flat'},80),11);
 });
