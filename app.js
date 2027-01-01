@@ -1580,7 +1580,7 @@ function glFallback(st) {
 }
 if (typeof GPUView !== 'undefined') {
   GPUView.onLost = () => { fast = null; if (stroke && (stroke.mode === 'live' || stroke.mixr || stroke.oilr || stroke.ribr)) { cancelStroke(); toast('그래픽 메모리가 초기화돼 그리던 획을 취소했어요'); } else if (typeof LiveWC !== 'undefined' && LiveWC.layer) { dropWet(LiveWC.layer); toast('그래픽 메모리가 초기화돼 마르지 않은 마지막 획을 잃었어요'); } else if (stroke && stroke.gl) glFallback(stroke); requestRender(); };
-  GPUView.onRestore = () => { fast = null; warmed.clear(); if (doc) syncSliders(); requestRender(); };
+  GPUView.onRestore = () => { fast = null; warmed.clear(); growFail = ''; if (doc) syncSliders(); requestRender(); };
 }
 
 let renderQueued = false, checker = null;
@@ -1916,6 +1916,7 @@ function renderGPU() {
   if (crisp) VecView.draw(vctx);
   vctx.save(); setViewT(vctx); drawOverlays(vctx); vctx.restore();
   if (settings.showInput && contacts.size) drawContacts();
+  growLive();
 }
 
 function render() {
@@ -2823,7 +2824,7 @@ function syncSliders() { if (typeof BrushLib !== 'undefined') { const b = brushB
   if (window.syncInner) syncInner();
   const live = tool === 'live', wc = live && !!fb.wc, oil = live && !!fb.oil, l3 = wc ? '물의 양' : oil ? '페인트 혼합' : '스무딩', sm = wc ? settings.water ?? 0.6 : oil ? settings.oilMix ?? 0.5 : clamp(fb.stream || 0, 0, 1), ss = $('smoothSlider');
   ss.dataset.label = l3; ss.title = l3; $('smoothLab').textContent = l3;
-  if (wc && typeof LiveWC !== 'undefined') LiveWC.prepare(fb.wc).then(() => setTimeout(warmLive, 60, fb)).catch(err => toast(err.message));
+  if (wc && typeof LiveWC !== 'undefined') LiveWC.prepare(fb.wc).then(() => setTimeout(() => { warmLive(fb); growLive(); }, 60)).catch(err => toast(err.message));
   if (oil) Oil.prepare(fb.oil).then(() => setTimeout(warmLive, 60, fb)).catch(err => toast(err.message));
   if (fb.rib && typeof Ribbon !== 'undefined') Ribbon.prepare(fb.rib).catch(err => toast(err.message));
   ss.querySelector('.fill').style.height = (sm * 100) + '%'; ss.querySelector('.val').textContent = Math.round(sm * 100) + '%';
@@ -4834,6 +4835,14 @@ function warmLive(b) {
     }
   } catch (err) { console.error('미리 준비', err); if (b.oil) Oil.end(); else if (wc) wc.discard(L); }
   requestRender();
+}
+// The wash buffers at the size of the drawing, one per frame while nothing is being painted, so the first stroke finds
+// them ready. A stroke that comes sooner makes the rest itself. After warmLive, which works at 64 x 64 and drops them.
+let growing = false, growFail = '';
+const canGrow = () => { if (!doc || stroke || loadingDoc || tool !== 'live' || typeof LiveWC === 'undefined' || !LiveWC.ok || LiveWC.layer || !GPUView.ready || !$('gallery').classList.contains('hidden')) return false; const b = brushById(T().brushId); return !!b.wc && warmed.has(b.wc === 'basic' ? 'wc0' : 'wc1') && growFail !== doc.w + 'x' + doc.h && !LiveWC.fits(doc.w, doc.h); };
+function growLive() {
+  if (growing || !canGrow()) return; growing = true;
+  requestAnimationFrame(() => { growing = false; if (!canGrow()) return; try { if (LiveWC.grow(doc.w, doc.h)) growLive(); } catch (err) { growFail = doc.w + 'x' + doc.h; console.error('수채 버퍼 준비', err); } });
 }
 function saveOnLeave() { if (floatState && !stroke && typeof commitFloat === 'function') try { commitFloat(); } catch (err) { console.error(err); } if (dirty) saveDoc(); }
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveOnLeave(); });

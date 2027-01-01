@@ -477,7 +477,7 @@ void main() {
     return t;
   }
   function init(sharedGl) {
-    gl = sharedGl; ok = false; T = null; W = H = 0; layer = null; wet = false; kept = []; soaked = null; damp = new WeakMap(); dried = new WeakMap(); stampTex.clear(); studioTip = studioPaper = null; paperTex = swt = swTex = swKey = null; pr = {};
+    gl = sharedGl; ok = false; T = null; making = null; W = H = 0; layer = null; wet = false; kept = []; soaked = null; damp = new WeakMap(); dried = new WeakMap(); stampTex.clear(); studioTip = studioPaper = null; paperTex = swt = swTex = swKey = null; pr = {};
     try {
       if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('실수 버퍼를 지원하지 않아요');
       gl.getExtension('OES_texture_float_linear');
@@ -523,12 +523,27 @@ void main() {
     const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); ts.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0)); gl.drawBuffers(ts.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('수채화 버퍼를 만들 수 없어요'); return f;
   }
-  const two = (fmt, w, h) => [0, 1].map(() => image(fmt, w, h));
   function free() { if (!T) return; for (const t of T.all) gl.deleteTexture(t); for (const f of T.fbos) gl.deleteFramebuffer(f); if (T.zb) gl.deleteRenderbuffer(T.zb); T = null; W = H = 0; }
+  // A buffer takes its graphics memory when it is first written, not when it is made, and for a large drawing all of
+  // them together held up the first stroke. grow() makes and clears one per call, so an idle screen can spread that out.
+  let making = null;
+  const fits = (w, h) => !!T && w === W && h === H;
+  function unmake() { if (!making) return; for (const t of Object.values(making.t)) gl.deleteTexture(t); making = null; }
+  function grow(w, h) {
+    if (!ok || layer || gl.isContextLost() || fits(w, h)) return false;
+    if (!making || making.w !== w || making.h !== h) { unmake(); free(); making = { w, h, t: {} }; }
+    const next = sheets(w, h).find(([k]) => !making.t[k]); if (!next) { ensure(w, h); done(); return false; }
+    const [k, fmt, a, b] = next; let f = null;
+    try { f = fbo([making.t[k] = image(fmt, a, b)]); gl.disable(gl.SCISSOR_TEST); wipe(f); gl.flush(); return true; }
+    catch (err) { unmake(); throw err; } finally { if (f) gl.deleteFramebuffer(f); done(); }
+  }
+  const sheets = (w, h) => { const F4 = gl.RGBA16F, B4 = gl.RGBA8; return [['V0', F4, w, h], ['V1', F4, w, h], ['C0', B4, w, h], ['C1', B4, w, h], ['R0', gl.R16F, w, h], ['R1', gl.R16F, w, h], ['S', F4, w, h], ['D1', B4, w, h], ['D4', B4, w, h], ['TS', gl.RG16F, w, h], ['SW', gl.R8, w, h], ['NEW', gl.R8, w, h], ['DI', F4, w, h], ['F', gl.R8, Math.ceil(w / 2), Math.ceil(h / 2)], ['O', B4, w, h], ['X', B4, w, h]]; };
   function ensure(w, h) {
-    if (T && w === W && h === H) return;
-    free(); const F4 = gl.RGBA16F, fw = Math.ceil(w / 2), fh = Math.ceil(h / 2);
-    const V = two(F4, w, h), C = two(gl.RGBA8, w, h), R = two(gl.R16F, w, h), S = image(F4, w, h), D1 = image(gl.RGBA8, w, h), D4 = image(gl.RGBA8, w, h), TS = image(gl.RG16F, w, h), SW = image(gl.R8, w, h), NEW = image(gl.R8, w, h), DI = image(F4, w, h), F = image(gl.R8, fw, fh), O = image(gl.RGBA8, w, h), X = image(gl.RGBA8, w, h), TL = image(gl.RG32F, Math.ceil(w / TILE) + 1, Math.ceil(h / TILE) + 1), LV = image(gl.RGBA8, Math.ceil(w / TILE), Math.ceil(h / TILE));
+    if (fits(w, h)) return;
+    free(); if (making && (making.w !== w || making.h !== h)) unmake();
+    const fw = Math.ceil(w / 2), fh = Math.ceil(h / 2), had = making ? making.t : {}, m = {}; making = null;
+    for (const [k, fmt, a, b] of sheets(w, h)) m[k] = had[k] || image(fmt, a, b);
+    const V = [m.V0, m.V1], C = [m.C0, m.C1], R = [m.R0, m.R1], { S, D1, D4, TS, SW, NEW, DI, F, O, X } = m, TL = image(gl.RG32F, Math.ceil(w / TILE) + 1, Math.ceil(h / TILE) + 1), LV = image(gl.RGBA8, Math.ceil(w / TILE), Math.ceil(h / TILE));
     T = { V, C, R, S, D1, D4, TS, SW, NEW, DI, F, O, X, TL, LV, fw, fh, i: { V: 0, C: 0, R: 0 }, all: [...V, ...C, ...R, S, D1, D4, TS, SW, NEW, DI, F, O, X, TL, LV], fbos: [] };
     const mk = (...t) => { const f = fbo(t); T.fbos.push(f); return f; };
     T.f = { sim: [mk(V[0], C[0], R[0]), mk(V[1], C[1], R[1])], C: C.map(t => mk(t)), wat: [mk(V[0], R[0]), mk(V[1], R[1])], D1: mk(D1), D4: mk(D4), TS: mk(TS), SW: mk(SW), S: mk(S), NEW: mk(NEW), DI: mk(DI), F: mk(F), O: mk(O), X: mk(X) };
@@ -981,7 +996,7 @@ void main() {
   }
   return {
     init, prepare, ready, deposit, curve, lift, step, bake, peek, checkpoint, discard, undone, keepWater, driedOf, setDried, combineWater, coverWater, setWater, waterOf,
-    begin, makers,
+    begin, makers, grow, fits,
     tuned, get translucent() { return (medium.transparency > 0 || medium.soft > 0); }, get texture() { return T && T.O; }, get layer() { return layer; }, get clip() { return layer ? clip : null; }, get wet() { return wet; }, get version() { return version; }, get bbox() { return { ...bbox }; }, get ok() { return ok; }, get ink() { return ink; },
   };
 })();
